@@ -1,0 +1,16 @@
+# Direct dependencies of the Veyro AI backend, pinned to the versions in venv.
+# Their own dependencies are installed automatically by pip.
+fastapi==0.165.0
+uvicorn[standard]==0.54.0
+python-multipart==0.0.34
+pydantic==2.14.4
+python-dotenv==1.2.4
+SQLAlchemy==2.1.9
+alembic==1.20.1
+groq==1.7.0
+google-genai==3.6.1
+httpx==0.29.0
+httpx2==2.16.2
+requests==2.34.2
+chromadb==1.5.9
+pymupdf==2.1
