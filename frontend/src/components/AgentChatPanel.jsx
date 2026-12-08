@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowUp,
   BriefcaseBusiness,
@@ -16,14 +16,15 @@ import {
   extractApiError,
   getVoiceLanguages,
   sendAgentChat,
-  transcribeSpeech,
   uploadResumeFile,
 } from "../api/veyroApi";
+import { startLiveDictation } from "../voice/liveDictation";
 import { JobResults } from "./JobCard";
 import Markdown from "./Markdown";
+import VoiceMeter from "./VoiceMeter";
 import { toAssistantMessage } from "../chatMessages";
 
-const MAX_RECORDING_MS = 28000; // Sarvam's quick endpoint takes under 30 s of audio
+const MAX_RECORDING_MS = 180000; // the backend also caps one dictation at 3 minutes
 const JOB_WORDS = /\b(jobs?|roles?|openings?|vacanc|intern|hiring|positions?|apply)\b/i;
 
 const SUGGESTIONS = [
@@ -70,7 +71,12 @@ export default function AgentChatPanel({
   const [transcribing, setTranscribing] = useState(false);
   const [spokenLanguage, setSpokenLanguage] = useState(null);
   const fileInputRef = useRef(null);
-  const recorderRef = useRef(null);
+  const dictationRef = useRef(null);
+  const dictationResetRef = useRef(null); // starts a fresh message mid-dictation
+  const dictationEditRef = useRef(null); // the person typed while the mic was on
+  const caretRef = useRef(null); // caret to restore when live words update the box
+  const levelsRef = useRef([]); // mic loudness for the meter
+  const stopRequestedRef = useRef(false); // stop pressed while the mic was still starting
   const stopTimerRef = useRef(null);
   const textareaRef = useRef(null);
   const bottomRef = useRef(null);
@@ -88,13 +94,22 @@ export default function AgentChatPanel({
     return () => {
       active = false;
       clearTimeout(stopTimerRef.current);
-      recorderRef.current?.stream?.getTracks().forEach((t) => t.stop());
+      dictationRef.current?.cancel();
     };
   }, []);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages.length, loading]);
+
+  // Live words changed the box while the person was editing earlier text:
+  // put their caret back where it was.
+  useLayoutEffect(() => {
+    const caret = caretRef.current;
+    const el = textareaRef.current;
+    if (caret && el) el.setSelectionRange(caret[0], caret[1]);
+    caretRef.current = null;
+  }, [input]);
 
   // Grow the box with its text, up to about 8 lines.
   useEffect(() => {
@@ -140,53 +155,111 @@ export default function AgentChatPanel({
         return;
       }
     }
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+    if (!navigator.mediaDevices?.getUserMedia || typeof AudioWorkletNode === "undefined") {
       setNotice("This browser can't record audio.");
       return;
     }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream);
-      const chunks = [];
-      recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-      recorder.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
-        clearTimeout(stopTimerRef.current);
-        setRecording(false);
-        const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
-        if (!blob.size) return;
-        setTranscribing(true);
-        try {
-          // No language given: Sarvam detects it, and the reply comes back in it.
-          const data = await transcribeSpeech(blob, null);
-          if (data.transcript) {
-            setInput((prev) => (prev ? `${prev} ${data.transcript}` : data.transcript));
-            setSpokenLanguage(
-              data.language_code && data.language_code !== "en-IN" ? data.language_code : null
-            );
-          } else {
-            setNotice("I didn't catch that. Try again a little closer to the mic.");
-          }
-        } catch (error) {
-          setNotice(extractApiError(error, "Speech-to-text failed."));
-        } finally {
-          setTranscribing(false);
+
+    // Text typed before the mic started stays; each spoken sentence (by its
+    // utterance number) shows live and is replaced by its final, punctuated form.
+    let before = input.trim();
+    const turns = new Map();
+    const sentTurns = new Set(); // sentences already sent, or kept as the person edited them
+    const finishedTurns = new Set(); // sentences whose final text has arrived
+    let heardAnything = false;
+    // Sending while the mic is on: what was said so far went with that message,
+    // so the next words start a new one instead of bringing the old text back.
+    dictationResetRef.current = () => {
+      before = "";
+      turns.forEach((_, k) => sentTurns.add(k));
+      turns.clear();
+    };
+    const liveText = () =>
+      [...turns.keys()]
+        .sort((a, b) => a - b)
+        .map((k) => turns.get(k))
+        .filter(Boolean)
+        .join(" ");
+    // Typing while the mic is on: finished sentences become ordinary text the
+    // person can edit; the sentence still being spoken keeps updating at the
+    // end, unless they edited that part too (then it stays as they typed it).
+    dictationEditRef.current = (value) => {
+      for (const k of [...turns.keys()]) {
+        if (finishedTurns.has(k)) {
+          turns.delete(k);
+          sentTurns.add(k);
         }
-      };
-      recorderRef.current = recorder;
-      recorder.start();
-      setRecording(true);
-      stopTimerRef.current = setTimeout(
-        () => recorder.state === "recording" && recorder.stop(),
-        MAX_RECORDING_MS
-      );
+      }
+      const live = liveText();
+      if (live && value.trimEnd().endsWith(live)) {
+        before = value.trimEnd().slice(0, -live.length).trim();
+      } else {
+        before = value.trim();
+        turns.forEach((_, k) => sentTurns.add(k));
+        turns.clear();
+      }
+    };
+    const render = () => {
+      const el = textareaRef.current;
+      // Keep the caret where the person is typing, unless it is at the very end.
+      if (el && document.activeElement === el && el.selectionEnd < el.value.length) {
+        caretRef.current = [el.selectionStart, el.selectionEnd];
+      }
+      setInput([before, liveText()].filter(Boolean).join(" "));
+    };
+
+    levelsRef.current = [];
+    stopRequestedRef.current = false;
+    setRecording(true);
+    try {
+      dictationRef.current = await startLiveDictation({
+        onEvent: (data) => {
+          if (data.event === "error") {
+            setNotice(data.message || "Dictation failed.");
+            return;
+          }
+          if (sentTurns.has(data.utterance_idx)) return;
+          if (typeof data.text === "string" && data.utterance_idx !== undefined) {
+            turns.set(data.utterance_idx, data.text.trim());
+            if (data.event === "dictation.final") finishedTurns.add(data.utterance_idx);
+            if (data.text.trim()) heardAnything = true;
+            render();
+          }
+          if (data.language_code) {
+            setSpokenLanguage(data.language_code === "en-IN" ? null : data.language_code);
+          }
+        },
+        onLevel: (level) => levelsRef.current.push(level),
+        onDone: () => {
+          clearTimeout(stopTimerRef.current);
+          dictationRef.current = null;
+          dictationResetRef.current = null;
+          dictationEditRef.current = null;
+          setRecording(false);
+          setTranscribing(false);
+          if (!heardAnything) {
+            setNotice((prev) => prev || "I didn't catch that. Try again a little closer to the mic.");
+          }
+          textareaRef.current?.focus();
+        },
+      });
+      stopTimerRef.current = setTimeout(stopRecording, MAX_RECORDING_MS);
+      if (stopRequestedRef.current) stopRecording();
     } catch {
+      setRecording(false);
       setNotice("Microphone access is blocked. Allow it in the browser's address bar to dictate.");
     }
   }
 
   function stopRecording() {
-    if (recorderRef.current?.state === "recording") recorderRef.current.stop();
+    clearTimeout(stopTimerRef.current);
+    if (!dictationRef.current) {
+      stopRequestedRef.current = true;
+      return;
+    }
+    setRecording(false);
+    setTranscribing(true); // the last words are still on their way
+    dictationRef.current.stop();
   }
 
   async function handleSend(text = input) {
@@ -194,8 +267,14 @@ export default function AgentChatPanel({
     if (!question || loading) return;
 
     setNotice("");
-    setMessages((prev) => [...prev, { role: "user", content: question }]);
+    const attachment = attached;
+    setMessages((prev) => [...prev, { role: "user", content: question, attachment }]);
     setInput("");
+    // Sending ends the dictation: the mic turns off, and the next message
+    // starts only when the person presses the mic again.
+    dictationResetRef.current?.();
+    clearTimeout(stopTimerRef.current);
+    dictationRef.current?.cancel();
     setAttached(null);
     setLoading(true);
     setLoadingText(
@@ -212,6 +291,7 @@ export default function AgentChatPanel({
     try {
       const data = await sendAgentChat({
         message: question,
+        attachment_name: attachment || null,
         conversation_id: conversationId,
         resume_id: resumeId ? Number(resumeId) : null,
         max_steps: 5,
@@ -287,7 +367,18 @@ export default function AgentChatPanel({
           <div className="mx-auto max-w-3xl space-y-6 pb-4">
             {messages.map((message, index) =>
               message.role === "user" ? (
-                <div key={index} className="flex justify-end">
+                <div key={index} className="flex flex-col items-end gap-1.5">
+                  {message.attachment && (
+                    <div className="inline-flex max-w-[80%] items-center gap-2 rounded-xl border border-white/10 bg-[#111827] px-3 py-2 text-xs text-gray-200">
+                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-red-500/15 text-red-300">
+                        <FileText size={15} />
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block truncate font-medium">{message.attachment}</span>
+                        <span className="text-[11px] text-gray-400">PDF · saved as your resume</span>
+                      </span>
+                    </div>
+                  )}
                   <div className="max-w-[80%] whitespace-pre-wrap rounded-2xl bg-blue-600 px-4 py-2.5 text-sm text-white">
                     {message.content}
                   </div>
@@ -355,7 +446,10 @@ export default function AgentChatPanel({
               ref={textareaRef}
               rows={1}
               value={input}
-              onChange={(e) => setInput(e.target.value)}
+              onChange={(e) => {
+                setInput(e.target.value);
+                dictationEditRef.current?.(e.target.value);
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
@@ -364,9 +458,9 @@ export default function AgentChatPanel({
               }}
               placeholder={
                 recording
-                  ? "Listening... press the square to stop"
+                  ? "Listening... speak in any language, press the square to stop"
                   : transcribing
-                    ? "Turning your speech into text..."
+                    ? "Finishing the last words..."
                     : "Ask Veyro to find jobs, in any language..."
               }
               className="block max-h-[200px] w-full resize-none bg-transparent px-2 py-2 text-sm text-white outline-none placeholder:text-gray-500"
@@ -391,11 +485,12 @@ export default function AgentChatPanel({
               />
 
               <div className="flex items-center gap-1.5">
+                {(recording || transcribing) && <VoiceMeter levelsRef={levelsRef} />}
                 <button
                   type="button"
                   onClick={recording ? stopRecording : startRecording}
-                  disabled={transcribing || loading}
-                  title={recording ? "Stop and transcribe" : "Speak in any Indian language (up to 28 s)"}
+                  disabled={transcribing || (loading && !recording)}
+                  title={recording ? "Stop dictating" : "Dictate in English or any Indian language"}
                   className={`flex h-9 w-9 items-center justify-center rounded-lg transition disabled:opacity-40 ${
                     recording
                       ? "animate-pulse bg-red-500/20 text-red-300"

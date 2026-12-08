@@ -1,5 +1,18 @@
 import { useState } from "react";
-import { Check, ClipboardList, LogOut, MessageSquare, Pencil, Plus, Settings, Sparkles, Trash2, X } from "lucide-react";
+import {
+  Check,
+  ClipboardList,
+  Inbox,
+  LifeBuoy,
+  LogOut,
+  MessageSquare,
+  Pencil,
+  Plus,
+  Settings,
+  Sparkles,
+  Trash2,
+  X,
+} from "lucide-react";
 import { signOut } from "../auth/supabase";
 
 function groupLabel(dateText) {
@@ -23,6 +36,10 @@ export default function Sidebar({
   onRename,
   onDelete,
   onOpenApplications,
+  onOpenDemoJobs,
+  onOpenMessages,
+  onOpenSupport,
+  unreadMessages = 0,
   onOpenSettings,
   profile,
   user = null,
@@ -86,6 +103,28 @@ export default function Sidebar({
             className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-gray-300 hover:bg-white/5"
           >
             <ClipboardList size={16} /> My applications
+          </button>
+          <button
+            type="button"
+            onClick={onOpenMessages}
+            className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-gray-300 hover:bg-white/5"
+          >
+            <Inbox size={16} /> Messages
+            {unreadMessages > 0 && (
+              <span className="ml-auto rounded-full bg-blue-600 px-1.5 text-[11px] font-semibold text-white">
+                {unreadMessages}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={onOpenDemoJobs}
+            className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-gray-300 hover:bg-white/5"
+          >
+            <span className="flex w-4 justify-center">
+              <span className="h-2 w-2 rounded-full bg-yellow-400" />
+            </span>
+            Demo jobs
           </button>
         </div>
 
@@ -159,6 +198,13 @@ export default function Sidebar({
           ))}
         </nav>
 
+        <button
+          type="button"
+          onClick={onOpenSupport}
+          className="mx-3 mb-2 flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-gray-300 hover:bg-white/5"
+        >
+          <LifeBuoy size={16} /> Contact & support
+        </button>
         <div className="flex items-center border-t border-white/10">
           <button
             type="button"

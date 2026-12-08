@@ -7,6 +7,7 @@ from typing import List, Optional
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.database import BASE_DIR, get_db
@@ -179,6 +180,19 @@ def delete_resume(
         deleted_chunks=deleted_chunks,
         file_deleted=file_deleted,
     )
+
+
+@router.get("/resumes/{resume_id}/file")
+def resume_file(resume_id: int, db: Session = Depends(get_db)) -> FileResponse:
+    """The original uploaded PDF, to attach to an application email."""
+    record = db.query(Resume).filter(Resume.id == resume_id).first()
+    path = UPLOADS_DIR / Path(record.stored_filename).name if record and record.stored_filename else None
+    if path is None or not path.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="The original PDF of this resume isn't stored. Upload it again to attach it.",
+        )
+    return FileResponse(path, media_type="application/pdf", filename=record.filename)
 
 
 @router.get("/resumes", response_model=List[ResumeSummary])

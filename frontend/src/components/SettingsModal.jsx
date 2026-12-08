@@ -1,11 +1,14 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, CircleAlert, Trash2, X } from "lucide-react";
 import { deleteResume, extractApiError, getSettingsStatus, saveProfile } from "../api/veyroApi";
+import { authEnabled, connectGmail, forgetGmailToken, getGmailToken } from "../auth/supabase";
 
 const KEY_HELP = {
   "JSearch (LinkedIn, Naukri, Indeed...)": "JSEARCH_API_KEY: subscribe to JSearch on rapidapi.com (free tier) and copy your RapidAPI key.",
   Jooble: "JOOBLE_API_KEY: request a free key at jooble.org/api/about.",
   Adzuna: "ADZUNA_APP_ID and ADZUNA_APP_KEY: free at developer.adzuna.com.",
+  Careerjet: "CAREERJET_API_KEY from your Careerjet publisher account; also add this server's IP address there.",
+  "Jobspipe (LinkedIn, Indeed)": "JOBSPIPE_API_KEY: sign up at jobspipe.dev/signup (1,000 free job credits) for LinkedIn and Indeed postings.",
 };
 
 function StatusRow({ ok, name, detail }) {
@@ -77,13 +80,24 @@ export default function SettingsModal({ profile, resumes, onClose, onProfileSave
     }
   }
 
+  // Asked in the page itself: the browser's confirm() popup can be blocked.
+  const [confirmDelete, setConfirmDelete] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+  const [gmailConnected, setGmailConnected] = useState(() => Boolean(getGmailToken()));
+
   async function handleDeleteResume(id) {
-    if (!window.confirm("Delete this resume from Veyro? This can't be undone.")) return;
+    setDeleting(true);
     try {
       await deleteResume(id);
+      if (String(form.default_resume_id) === String(id)) {
+        setForm((f) => ({ ...f, default_resume_id: "" }));
+      }
+      setConfirmDelete(null);
       await onResumesChanged();
     } catch (err) {
       setMessage(extractApiError(err, "Couldn't delete the resume."));
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -168,9 +182,35 @@ export default function SettingsModal({ profile, resumes, onClose, onProfileSave
                       />
                       <span className="truncate">{r.filename}</span>
                     </label>
-                    <button type="button" onClick={() => handleDeleteResume(r.id)} className="text-gray-400 hover:text-red-300" aria-label={`Delete ${r.filename}`}>
-                      <Trash2 size={15} />
-                    </button>
+                    {confirmDelete === r.id ? (
+                      <span className="flex shrink-0 items-center gap-2 text-xs">
+                        <span className="text-gray-300">Delete?</span>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteResume(r.id)}
+                          disabled={deleting}
+                          className="rounded-md bg-red-600 px-2 py-0.5 font-medium text-white hover:bg-red-500 disabled:opacity-60"
+                        >
+                          {deleting ? "Deleting..." : "Yes, delete"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDelete(null)}
+                          className="text-gray-400 hover:text-gray-200"
+                        >
+                          Cancel
+                        </button>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDelete(r.id)}
+                        className="text-gray-400 hover:text-red-300"
+                        aria-label={`Delete ${r.filename}`}
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -185,6 +225,39 @@ export default function SettingsModal({ profile, resumes, onClose, onProfileSave
             </p>
             {!status && <p className="mt-2 text-sm text-gray-400">Checking...</p>}
             {status?.error && <p className="mt-2 text-sm text-red-300">Couldn't reach the backend.</p>}
+            {authEnabled && (
+              <div className="mt-2 flex items-center justify-between gap-3 rounded-lg bg-white/5 px-3 py-2">
+                <StatusRow
+                  ok={gmailConnected}
+                  name="Gmail (apply by email)"
+                  detail={
+                    gmailConnected
+                      ? "Connected in this tab: Apply by email opens a draft with your resume attached."
+                      : "Lets Apply by email open a Gmail draft with your resume PDF attached. Nothing is sent until you press Send."
+                  }
+                />
+                {gmailConnected ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      forgetGmailToken();
+                      setGmailConnected(false);
+                    }}
+                    className="shrink-0 text-xs text-gray-400 hover:text-red-300"
+                  >
+                    Disconnect
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => connectGmail()}
+                    className="shrink-0 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-500"
+                  >
+                    Connect Gmail
+                  </button>
+                )}
+              </div>
+            )}
             {status && !status.error && (
               <div className="mt-2 divide-y divide-white/5">
                 {ai?.providers &&

@@ -98,6 +98,9 @@ class JobSearchCriteria:
     # Yearly minimum, in the source's local currency. Only Adzuna supports it.
     min_salary: Optional[int] = None
     limit: int = 10
+    # Who the search is for (Careerjet requires the person's IP and browser).
+    client_ip: str = ""
+    client_agent: str = ""
 
     def search_terms(self) -> List[str]:
         """Return ordered unique keywords derived from role and skills."""
@@ -792,6 +795,46 @@ class _LiveKeyMixin:
         return env_value(self._env_name)
 
 
+# Aggregators: a link to them opens their page, not the employer's application.
+_AGGREGATOR_PUBLISHERS = ("jooble", "talent.com", "jobrapido", "adzuna", "jora", "careerjet", "whatjobs")
+
+
+def _best_apply_link(item: Dict[str, Any]) -> Tuple[str, str]:
+    """(apply link, publisher) for a JSearch listing.
+
+    Order: the employer's own page (is_direct), then LinkedIn, then any other
+    job board, and aggregators only when nothing else is offered.
+    """
+    options = [
+        o for o in (item.get("apply_options") or [])
+        if isinstance(o, dict) and (o.get("apply_link") or "").strip()
+    ]
+
+    def rank(option: Dict[str, Any]) -> int:
+        publisher = (option.get("publisher") or "").lower()
+        if option.get("is_direct"):
+            return 0
+        if "linkedin" in publisher:
+            return 1
+        if any(name in publisher for name in _AGGREGATOR_PUBLISHERS):
+            return 3
+        return 2
+
+    if options:
+        best = min(options, key=rank)
+        return best["apply_link"].strip(), (best.get("publisher") or "").strip()
+    link = (item.get("job_apply_link") or item.get("job_google_link") or "").strip()
+    return link, (item.get("job_publisher") or "").strip()
+
+
+def _jsearch_pages() -> int:
+    """JSEARCH_PAGES: pages of 10 jobs per JSearch search (default 2, at most 5)."""
+    try:
+        return max(1, min(5, int(env_value("JSEARCH_PAGES") or 2)))
+    except ValueError:
+        return 2
+
+
 class JSearchJobSource(_LiveKeyMixin, JobSourceAdapter):
     """JSearch (OpenWeb Ninja, via RapidAPI): Google for Jobs listings.
 
@@ -837,7 +880,8 @@ class JSearchJobSource(_LiveKeyMixin, JobSourceAdapter):
         params: Dict[str, Any] = {
             "query": query,
             "page": 1,
-            "num_pages": 1,  # each page costs one request of the monthly quota
+            # Each page (10 jobs) costs one request of the monthly quota.
+            "num_pages": _jsearch_pages(),
             "country": self.country,
             "date_posted": "month",
         }
@@ -872,7 +916,7 @@ class JSearchJobSource(_LiveKeyMixin, JobSourceAdapter):
             if not isinstance(item, dict):
                 continue
             title = (item.get("job_title") or "").strip()
-            link = (item.get("job_apply_link") or item.get("job_google_link") or "").strip()
+            link, publisher = _best_apply_link(item)
             if not title or not link:
                 continue
             desc = (item.get("job_description") or "").strip()
@@ -889,7 +933,6 @@ class JSearchJobSource(_LiveKeyMixin, JobSourceAdapter):
             factor = _SALARY_PERIOD_TO_YEAR.get(str(item.get("job_salary_period") or "").upper())
             low = _as_amount(item.get("job_min_salary"))
             high = _as_amount(item.get("job_max_salary"))
-            publisher = (item.get("job_publisher") or "").strip()
             listings.append(
                 NormalizedJobListing(
                     title=title[:255],
@@ -1036,12 +1079,296 @@ class JoobleJobSource(_LiveKeyMixin, JobSourceAdapter):
         return listings, _status(self, "ok", f"Retrieved {len(listings)} listing(s) from Jooble.", len(listings))
 
 
+_ROLE_SUFFIXES = {"executive", "specialist", "associate", "agent", "officer", "representative", "staff"}
+
+
+def _title_variants(role: str) -> List[str]:
+    """Title phrases to match: Jobspipe matches each as a substring of the job title.
+
+    "customer support executive" also matches "customer support" and
+    "support executive", so near-identical titles are not missed.
+    """
+    role = " ".join(role.split())
+    words = role.split()
+    variants = [role]
+    if len(words) >= 3:
+        variants += [" ".join(words[:2]), " ".join(words[-2:])]
+    elif len(words) == 2 and words[-1].lower() in _ROLE_SUFFIXES:
+        variants.append(words[0])
+    seen, out = set(), []
+    for v in variants:
+        if v.lower() not in seen and len(v) >= 3:
+            seen.add(v.lower())
+            out.append(v)
+    return out
+
+
+class JobspipeJobSource(_LiveKeyMixin, JobSourceAdapter):
+    """Jobspipe: live postings from LinkedIn, Indeed and company career sites.
+
+    Needs JOBSPIPE_API_KEY (jp_live_...). One credit per job returned; the
+    free tier is 1,000 credits once, so JOBSPIPE_PAGE_SIZE (default 20, free
+    tier max 25) sets how many jobs one title search may cost.
+    """
+
+    name = "jobspipe"
+    _env_name = "JOBSPIPE_API_KEY"
+    display_name = "Jobspipe (LinkedIn, Indeed)"
+    permitted_api_available = True
+    requires_credentials = True
+    _URL = "https://api.jobspipe.dev/v1/jobs/search"
+
+    def __init__(
+        self,
+        *,
+        api_key: Optional[str] = None,
+        country: Optional[str] = None,
+        page_size: Optional[int] = None,
+        timeout: float = 15.0,
+        session: Optional[requests.Session] = None,
+    ) -> None:
+        self._explicit_key = api_key
+        self.country = (country or os.getenv("JOB_COUNTRY", "") or "in").strip().upper()
+        self._page_size = page_size
+        self.timeout = timeout
+        self._session = session
+
+    @property
+    def page_size(self) -> int:
+        if self._page_size is not None:
+            return self._page_size
+        try:
+            return max(1, min(100, int(env_value("JOBSPIPE_PAGE_SIZE") or 20)))
+        except ValueError:
+            return 20
+
+    def is_configured(self) -> bool:
+        return bool(self.api_key)
+
+    def describe_status(self, criteria: Optional[JobSearchCriteria] = None) -> SourceStatusInfo:
+        if not self.is_configured():
+            return _status(self, "unconfigured", "JOBSPIPE_API_KEY is not set in backend/.env.")
+        return _status(self, "ok", "Jobspipe configured.")
+
+    def _post(self, body: Dict[str, Any]) -> Tuple[Optional[List[Dict[str, Any]]], Optional[SourceStatusInfo]]:
+        requester = self._session if self._session is not None else requests
+        headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
+        try:
+            resp = requester.post(self._URL, json=body, headers=headers, timeout=self.timeout)
+        except requests.RequestException as exc:
+            logger.warning("Jobspipe request failed: %s", type(exc).__name__)
+            return None, _status(self, "unavailable", f"Jobspipe unavailable ({type(exc).__name__}).")
+        if resp.status_code == 401:
+            return None, _status(self, "unavailable", "Jobspipe rejected the API key (check JOBSPIPE_API_KEY).")
+        if resp.status_code == 402:
+            return None, _status(self, "unavailable", "Jobspipe credits are used up.")
+        if resp.status_code == 429:
+            return None, _status(self, "unavailable", "Jobspipe rate limit reached; try again shortly.")
+        if resp.status_code >= 400:
+            return None, _status(self, "unavailable", f"Jobspipe returned HTTP {resp.status_code}.")
+        try:
+            data = resp.json().get("data") or []
+        except (ValueError, AttributeError):
+            return None, _status(self, "unavailable", "Jobspipe sent an unreadable reply.")
+        return [d for d in data if isinstance(d, dict)], None
+
+    def search(self, criteria: JobSearchCriteria) -> Tuple[List[NormalizedJobListing], SourceStatusInfo]:
+        if not self.is_configured():
+            return [], self.describe_status(criteria)
+        role = criteria.primary_query_string() or "software developer"
+        body: Dict[str, Any] = {
+            "job_title_or": _title_variants(role),
+            "job_country_code_or": [self.country],
+            "posted_at_max_age_days": 30,
+            "limit": self.page_size,
+        }
+        if (criteria.work_mode or "").lower() == "remote":
+            body["remote"] = True
+        place = (criteria.location or "").strip()
+        if place and place.lower() not in {"india", "anywhere", "anywhere in india", "remote"}:
+            body["job_location_or"] = [place.split(",")[0].strip()]
+        raw, failed = self._post(body)
+        if failed:
+            return [], failed
+        if not raw and "job_location_or" in body:
+            # Nothing filed under that city: widen to the whole country (empty replies are free).
+            body = {k: v for k, v in body.items() if k != "job_location_or"}
+            raw, failed = self._post(body)
+            if failed:
+                return [], failed
+        retrieved_at = _now_utc_iso()
+        listings: List[NormalizedJobListing] = []
+        for item in raw or []:
+            title = (item.get("job_title") or "").strip()
+            # The employer's own apply page when the board gives one, else the posting.
+            link = (item.get("final_url") or item.get("url") or item.get("source_url") or "").strip()
+            if not title or not link:
+                continue
+            desc = (item.get("description") or "").strip()[:4000]
+            low = _as_amount(item.get("min_annual_salary"))
+            high = _as_amount(item.get("max_annual_salary"))
+            provider = ""
+            sources = item.get("sources")
+            if isinstance(sources, list) and sources and isinstance(sources[0], dict):
+                provider = str(sources[0].get("provider") or "").strip()
+            listings.append(
+                NormalizedJobListing(
+                    title=title[:255],
+                    company=(item.get("company") or "").strip() or None,
+                    location=(item.get("location") or "").strip() or None,
+                    work_mode="remote" if item.get("remote") else (item.get("work_arrangement") or None),
+                    experience_requirements=extract_experience_hint(desc),
+                    required_skills=extract_known_skills_from_text(f"{title}\n{desc}"),
+                    description=desc or title,
+                    source_name=f"{self.name}:{provider}" if provider else self.name,
+                    source_url=link,
+                    posted_date=(item.get("date_posted") or "").strip() or None,
+                    retrieved_at=retrieved_at,
+                    salary_min=low,
+                    salary_max=high,
+                    salary_currency=(item.get("salary_currency") or None) if (low or high) else None,
+                )
+            )
+        return listings, _status(self, "ok", f"Retrieved {len(listings)} listing(s) from Jobspipe.", len(listings))
+
+
+_CAREERJET_PERIOD_TO_YEAR = {"Y": 1, "M": 12, "W": 52, "D": 260, "H": 2080}
+
+
+def _careerjet_date(value: str) -> Optional[str]:
+    """Careerjet dates ("Wed, 15 Nov 2025 19:13:43 GMT") as ISO 8601."""
+    from email.utils import parsedate_to_datetime
+
+    try:
+        return parsedate_to_datetime(value).isoformat() if value else None
+    except (TypeError, ValueError, IndexError):
+        return None
+
+
+class CareerjetJobSource(_LiveKeyMixin, JobSourceAdapter):
+    """Careerjet partner API (v4): a large job search engine with Indian listings.
+
+    Needs CAREERJET_API_KEY, and the server's public IP address must be
+    declared in the Careerjet publisher account (calls from other addresses
+    are refused). Each call must say who the search is for: the person's IP
+    address and browser, which the request middleware provides.
+    """
+
+    name = "careerjet"
+    _env_name = "CAREERJET_API_KEY"
+    display_name = "Careerjet"
+    permitted_api_available = True
+    requires_credentials = True
+    _URL = "https://search.api.careerjet.net/v4/query"
+
+    def __init__(
+        self,
+        *,
+        api_key: Optional[str] = None,
+        locale: Optional[str] = None,
+        timeout: float = _DEFAULT_TIMEOUT,
+        session: Optional[requests.Session] = None,
+    ) -> None:
+        self._explicit_key = api_key
+        self._locale = locale
+        self.timeout = timeout
+        self._session = session
+
+    @property
+    def locale(self) -> str:
+        return (self._locale or env_value("CAREERJET_LOCALE") or "en_IN").strip()
+
+    def is_configured(self) -> bool:
+        return bool(self.api_key)
+
+    def describe_status(self, criteria: Optional[JobSearchCriteria] = None) -> SourceStatusInfo:
+        if not self.is_configured():
+            return _status(self, "unconfigured", "CAREERJET_API_KEY is not set in backend/.env.")
+        return _status(self, "ok", "Careerjet configured.")
+
+    def search(self, criteria: JobSearchCriteria) -> Tuple[List[NormalizedJobListing], SourceStatusInfo]:
+        if not self.is_configured():
+            return [], self.describe_status(criteria)
+        params: Dict[str, Any] = {
+            "locale_code": self.locale,
+            "keywords": criteria.primary_query_string() or "software developer",
+            "page_size": min(max(criteria.limit, 10), 50),
+            "fragment_size": 600,
+            "user_ip": criteria.client_ip or "127.0.0.1",
+            "user_agent": criteria.client_agent or "Mozilla/5.0 (Veyro AI)",
+        }
+        place = (criteria.location or "").strip()
+        if place and place.lower() not in {"india", "anywhere", "anywhere in india", "remote"}:
+            params["location"] = place
+        if (criteria.experience_level or "").lower() in {"intern", "internship"}:
+            params["contract_type"] = "i"
+        requester = self._session if self._session is not None else requests
+        try:
+            resp = requester.get(self._URL, params=params, auth=(self.api_key, ""), timeout=self.timeout)
+            if resp.status_code == 403:
+                detail = ""
+                try:
+                    detail = str(resp.json().get("error") or "")
+                except ValueError:
+                    pass
+                if "ip" in detail.lower():
+                    return [], _status(
+                        self, "unavailable",
+                        f"Careerjet refused this server's address ({detail.split('IP')[-1].strip()}). "
+                        "Add it under API settings in your Careerjet publisher account.",
+                    )
+                return [], _status(self, "unavailable", "Careerjet rejected the API key (check CAREERJET_API_KEY).")
+            if resp.status_code == 400:
+                return [], _status(self, "unavailable", f"Careerjet refused the search (locale {self.locale}).")
+            if resp.status_code >= 400:
+                return [], _status(self, "unavailable", f"Careerjet returned HTTP {resp.status_code}.")
+            data = resp.json()
+        except (requests.RequestException, ValueError) as exc:
+            logger.warning("Careerjet request failed: %s", type(exc).__name__)
+            return [], _status(self, "unavailable", f"Careerjet unavailable ({type(exc).__name__}).")
+        raw_jobs = data.get("jobs") if isinstance(data, dict) and data.get("type") == "JOBS" else []
+        retrieved_at = _now_utc_iso()
+        listings: List[NormalizedJobListing] = []
+        for item in raw_jobs or []:
+            if not isinstance(item, dict):
+                continue
+            title = html_to_text(item.get("title") or "", max_chars=255)
+            link = (item.get("url") or "").strip()  # Careerjet's tracking link: kept as is
+            if not title or not link:
+                continue
+            desc = html_to_text(item.get("description") or "")
+            factor = _CAREERJET_PERIOD_TO_YEAR.get(str(item.get("salary_type") or "").upper())
+            low = _as_amount(item.get("salary_min"))
+            high = _as_amount(item.get("salary_max"))
+            listings.append(
+                NormalizedJobListing(
+                    title=title,
+                    company=(item.get("company") or "").strip() or None,
+                    location=(item.get("locations") or "").strip() or None,
+                    work_mode="remote" if "remote" in f"{title} {item.get('locations') or ''}".lower() else None,
+                    experience_requirements=extract_experience_hint(desc),
+                    required_skills=extract_known_skills_from_text(f"{title}\n{desc}"),
+                    description=desc or title,
+                    source_name=self.name,
+                    source_url=link,
+                    posted_date=_careerjet_date(item.get("date") or ""),
+                    retrieved_at=retrieved_at,
+                    salary_min=low * factor if low and factor else None,
+                    salary_max=high * factor if high and factor else None,
+                    salary_currency=(item.get("salary_currency_code") or None) if (low or high) else None,
+                )
+            )
+        return listings, _status(self, "ok", f"Retrieved {len(listings)} listing(s) from Careerjet.", len(listings))
+
+
 def default_job_sources() -> List[JobSourceAdapter]:
     """Job feeds that return real listings. LinkedIn/Naukri postings come via JSearch."""
     # Arbeitnow (mostly German listings) is left out: for an India job search it
     # mostly added noise. ArbeitnowJobSource still works if passed in explicitly.
     return [
         JSearchJobSource(),
+        JobspipeJobSource(),
+        CareerjetJobSource(),
         JoobleJobSource(),
         AdzunaJobSource(),
         RemotiveJobSource(),

@@ -11,9 +11,13 @@ from dotenv import load_dotenv
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.client_info import ClientInfoMiddleware
+
 from app.database import SessionLocal, get_current_user_id, run_migrations
 from app.rate_limit import AIRateLimitMiddleware
-from app.routers import agent, applications, chat, jobs, memory, rag, resume, tools, voice, workspace
+from app.routers import (
+    agent, applications, chat, demo, jobs, memory, messages, rag, resume, tools, voice, workspace,
+)
 from app.services.agent import CareerAgent
 from app.services.ai_provider import AIService
 from app.services.job_discovery import JobDiscoveryService
@@ -46,6 +50,22 @@ def _sync_rag_index(rag_service: RAGService) -> None:
         db.close()
 
 
+def _demo_reply_loop(stop: threading.Event) -> None:
+    """Every 10 s, send the demo companies' replies that are due (for all users)."""
+    from app.database import allow_all_users
+    from app.services.demo_data import deliver_due_replies
+
+    while not stop.wait(10):
+        db = allow_all_users(SessionLocal())
+        try:
+            deliver_due_replies(db)
+        except Exception as exc:
+            logger.warning("Demo replies skipped this round (%s).", type(exc).__name__)
+            db.rollback()
+        finally:
+            db.close()
+
+
 def create_app(rag_service: Optional[RAGService] = None) -> FastAPI:
     """Construct and configure the VEYRO AI FastAPI application."""
     resolved_rag_service = rag_service if rag_service is not None else RAGService()
@@ -61,7 +81,11 @@ def create_app(rag_service: Optional[RAGService] = None) -> FastAPI:
             threading.Thread(
                 target=_sync_rag_index, args=(resolved_rag_service,), daemon=True
             ).start()
+        stop = threading.Event()
+        if sync_on_startup:  # the real app only, not tests
+            threading.Thread(target=_demo_reply_loop, args=(stop,), daemon=True).start()
         yield
+        stop.set()
 
     application = FastAPI(
         title="VEYRO AI Backend",
@@ -72,6 +96,7 @@ def create_app(rag_service: Optional[RAGService] = None) -> FastAPI:
 
     # Added first so CORS wraps it and 429 responses still carry CORS headers.
     application.add_middleware(AIRateLimitMiddleware)
+    application.add_middleware(ClientInfoMiddleware)
     application.add_middleware(
         CORSMiddleware,
         allow_origins=[
@@ -94,9 +119,11 @@ def create_app(rag_service: Optional[RAGService] = None) -> FastAPI:
     # Every route needs a signed-in user (when sign-in is on); /health stays open.
     signed_in = [Depends(get_current_user_id)]
     for router_module in (
-        chat, memory, resume, rag, tools, agent, jobs, applications, voice, workspace
+        chat, memory, resume, rag, tools, agent, jobs, applications, voice, workspace, demo, messages
     ):
         application.include_router(router_module.router, dependencies=signed_in)
+    # The live-dictation WebSocket checks the token itself (first message).
+    application.include_router(voice.dictate_router)
 
     @application.get("/health")
     def health_check() -> dict:

@@ -13,6 +13,8 @@ class AgentChatRequest(BaseModel):
     """Request payload for POST /agent/chat."""
 
     message: str = Field(..., min_length=1, max_length=10000)
+    # File name of a resume attached with this message, shown with it in the chat.
+    attachment_name: Optional[str] = Field(default=None, max_length=255)
     resume_id: Optional[int] = None
     job_description_id: Optional[int] = None
     job_description: Optional[str] = Field(default=None, max_length=50000)

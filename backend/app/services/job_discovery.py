@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace as dataclass_replace
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -14,6 +15,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
+from app.client_info import current_client
 from app.models import DiscoveredJob, Resume
 from app.services.career_tools_common import fetch_memory_context, resolve_resume_input
 from app.services.job_schemas import (
@@ -54,6 +56,10 @@ def _is_stale(posted_date: Optional[str], cutoff: datetime) -> bool:
     """Return True if a listing was posted before the cutoff. Unknown dates are kept."""
     posted = _parse_iso(posted_date)
     return posted is not None and posted < cutoff
+
+
+# Their links open the aggregator's own page, not the employer's.
+_FALLBACK_SOURCES = ("jooble",)
 
 
 def _normalize_url(url: str) -> str:
@@ -366,7 +372,16 @@ class JobDiscoveryService:
             if requested_sources is None or adapter.name in requested_sources
         ]
 
-        def _query(adapter: JobSourceAdapter):
+        criteria.client_ip, criteria.client_agent = current_client.get()
+        # One search per job title: the main role, then any extra titles.
+        role_criteria = [criteria] + [
+            dataclass_replace(criteria, role=role.strip())
+            for role in request.extra_roles
+            if role and role.strip() and role.strip().lower() != (criteria.role or "").lower()
+        ][:2]
+
+        def _query(pair):
+            adapter, criteria = pair
             try:
                 return adapter.search(criteria)
             except Exception as exc:
@@ -382,14 +397,25 @@ class JobDiscoveryService:
 
         # Query every source at once: the wait is the slowest source, not the sum.
         # map() keeps the results in source order.
-        with ThreadPoolExecutor(max_workers=max(1, len(adapters))) as pool:
-            results = list(pool.map(_query, adapters))
+        pairs = [(adapter, c) for c in role_criteria for adapter in adapters]
+        with ThreadPoolExecutor(max_workers=max(1, min(len(pairs), 12))) as pool:
+            results = list(pool.map(_query, pairs))
 
+        # One status per source, adding up its listings over all the titles.
+        merged: Dict[str, SourceStatusInfo] = {}
         for items, status_info in results:
+            prev = merged.get(status_info.source_name)
+            if prev is None or (prev.status != "ok" and status_info.status == "ok"):
+                if prev is not None:
+                    status_info.jobs_retrieved += prev.jobs_retrieved
+                merged[status_info.source_name] = status_info
+            else:
+                prev.jobs_retrieved += status_info.jobs_retrieved
+            raw_listings.extend(items)
+        for status_info in merged.values():
             source_statuses.append(status_info)
             if status_info.status == "search_link_only" and status_info.search_url:
                 search_links.append(status_info)
-            raw_listings.extend(items)
 
         # Filter + deduplicate
         cutoff = datetime.now(timezone.utc) - timedelta(days=_job_max_age_days())
@@ -408,12 +434,17 @@ class JobDiscoveryService:
         by_source: Dict[str, List[NormalizedJobListing]] = {}
         for job in filtered:
             by_source.setdefault(job.source_name.split(":")[0], []).append(job)
+        # Aggregators whose links open their own page instead of the employer's
+        # only fill the list when the other sources run short.
+        fallback = [by_source.pop(name) for name in _FALLBACK_SOURCES if name in by_source]
         interleaved: List[NormalizedJobListing] = []
         queues = list(by_source.values())
         while any(queues):
             for queue in queues:
                 if queue:
                     interleaved.append(queue.pop(0))
+        for queue in fallback:
+            interleaved.extend(queue)
 
         seen_urls = set()
         seen_keys = set()

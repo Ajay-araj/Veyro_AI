@@ -1,7 +1,28 @@
 import { useState } from "react";
-import { Check, ChevronDown, ChevronRight, Copy, ExternalLink, Loader2, Sparkles } from "lucide-react";
-import { draftApplication, extractApiError, recordApplication } from "../api/veyroApi";
+import { Check, ChevronDown, ChevronRight, Copy, ExternalLink, Loader2, Mail, Sparkles } from "lucide-react";
+import { draftApplication, extractApiError, getResumeFile, recordApplication } from "../api/veyroApi";
+import { authEnabled, connectGmail, getGmailToken } from "../auth/supabase";
+import {
+  GmailNotConnected,
+  createGmailDraft,
+  downloadBlob,
+  findEmail,
+  gmailComposeUrl,
+} from "../mail/gmail";
 import Markdown from "./Markdown";
+
+const isDemoJob = (job) => job?.source_name === "demo";
+
+/** Yellow dot: demo data. Green dot: a real job fetched live from a job site. */
+export function SourceDot({ demo, className = "" }) {
+  return (
+    <span
+      className={`inline-block h-2 w-2 shrink-0 rounded-full ${demo ? "bg-yellow-400" : "bg-green-400"} ${className}`}
+      title={demo ? "Demo data" : "Real job, fetched live"}
+      aria-label={demo ? "Demo data" : "Real job"}
+    />
+  );
+}
 
 function formatSalary(job) {
   const low = job.salary_min;
@@ -18,8 +39,12 @@ function sourceLabel(name) {
   if (!name) return "";
   // JSearch listings are tagged "jsearch:LinkedIn"; show the original site.
   const [feed, publisher] = name.split(":");
-  return publisher || feed.charAt(0).toUpperCase() + feed.slice(1);
+  const site = publisher || feed;
+  return SITE_NAMES[site.toLowerCase()] || site.charAt(0).toUpperCase() + site.slice(1);
 }
+
+// Jobspipe names sites in lower case ("linkedin"); show them properly.
+const SITE_NAMES = { linkedin: "LinkedIn", indeed: "Indeed", jsearch: "JSearch", jobspipe: "Jobspipe" };
 
 function scoreStyle(score) {
   if (score >= 4) return "border-green-500/40 bg-green-500/15 text-green-300";
@@ -33,7 +58,8 @@ const REASON_LABELS = { role: "Role", skills: "Skills", experience: "Experience"
 export function JobCard({ rec, resumeId }) {
   const [kitOpen, setKitOpen] = useState(false);
   const job = rec.job;
-  const score = rec.fit_score ?? 1 + (4 * rec.match_score) / 100;
+  const demo = isDemoJob(job);
+  const score = rec.fit_score ?? (demo ? null : 1 + (4 * (rec.match_score || 0)) / 100);
   const salary = formatSalary(job);
   const reasons = Object.entries(rec.fit_reasons || {});
 
@@ -41,7 +67,10 @@ export function JobCard({ rec, resumeId }) {
     <div className="rounded-2xl border border-white/10 bg-[#0f1523] p-4">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h4 className="text-[15px] font-semibold leading-snug text-white">{job.title}</h4>
+          <h4 className="flex items-center gap-2 text-[15px] font-semibold leading-snug text-white">
+            <SourceDot demo={demo} />
+            <span>{job.title}</span>
+          </h4>
           <p className="mt-0.5 text-xs text-gray-400">
             {[job.company, job.location, salary].filter(Boolean).join(" · ")}
           </p>
@@ -50,12 +79,14 @@ export function JobCard({ rec, resumeId }) {
             {job.posted_date ? ` · posted ${job.posted_date.slice(0, 10)}` : ""}
           </p>
         </div>
-        <span
-          className={`shrink-0 rounded-xl border px-2.5 py-1 text-sm font-bold ${scoreStyle(score)}`}
-          title="How worth applying this job is, out of 5"
-        >
-          {Number(score).toFixed(1)}/5
-        </span>
+        {score !== null && (
+          <span
+            className={`shrink-0 rounded-xl border px-2.5 py-1 text-sm font-bold ${scoreStyle(score)}`}
+            title="How worth applying this job is, out of 5"
+          >
+            {Number(score).toFixed(1)}/5
+          </span>
+        )}
       </div>
 
       {(rec.fit_summary || rec.recommendation_reason) && (
@@ -159,13 +190,20 @@ function ApplyKit({ job, resumeId }) {
     setLoading(true);
     setError("");
     try {
-      setKit(await draftApplication({ job_id: job.id, resume_id: resumeId ? Number(resumeId) : null }));
+      const made = await draftApplication({ job_id: job.id, resume_id: resumeId ? Number(resumeId) : null });
+      setKit(made);
+      return made;
     } catch (err) {
       setError(extractApiError(err, "Couldn't prepare the apply kit."));
+      return null;
     } finally {
       setLoading(false);
     }
   }
+
+  const emailApply = (
+    <EmailApply job={job} resumeId={resumeId} kit={kit} buildKit={build} onSent={() => setSaved("emailed")} />
+  );
 
   async function save(status) {
     try {
@@ -206,7 +244,8 @@ function ApplyKit({ job, resumeId }) {
             Just open the job and mark applied
           </button>
         </div>
-        {saved && <p className="mt-2 text-xs text-green-300">Marked as {saved}.</p>}
+        {emailApply}
+        {saved && saved !== "emailed" && <p className="mt-2 text-xs text-green-300">Marked as {saved}.</p>}
         {error && <p className="mt-2 text-xs text-red-300">{error}</p>}
       </div>
     );
@@ -271,7 +310,8 @@ function ApplyKit({ job, resumeId }) {
           </button>
         </div>
       </div>
-      {saved && (
+      {emailApply}
+      {saved && saved !== "emailed" && (
         <p className="mt-2 text-xs text-green-300">
           {saved === "applied" ? "Marked as applied." : "Saved for later."} It's in Applications.
         </p>
@@ -281,10 +321,14 @@ function ApplyKit({ job, resumeId }) {
   );
 }
 
-/** The scan summary above the cards, and the skipped jobs folded away below them. */
+const MORE_STEP = 15; // more jobs shown per "Show more" press
+
+/** The scan summary, the best jobs, every other job found, and the filtered ones. */
 export function JobResults({ results, resumeId }) {
   const [showSkipped, setShowSkipped] = useState(false);
+  const [moreShown, setMoreShown] = useState(MORE_STEP);
   const recs = results.recommendations || [];
+  const more = results.more_jobs || [];
   const skipped = results.skipped || [];
   const threshold = results.min_fit_score || 4;
   const searchable = (results.source_statuses || []).filter((s) => s.status !== "search_link_only");
@@ -299,12 +343,33 @@ export function JobResults({ results, resumeId }) {
         Scanned {results.scanned_count || 0} jobs
         {working.length ? ` from ${working.join(", ")}` : ""} · {recs.length} worth applying (
         {threshold}/5 or more)
-        {skipped.length ? ` · ${skipped.length} skipped` : ""}
+        {more.length ? ` · ${more.length} more listed below` : ""}
+        {skipped.length ? ` · ${skipped.length} filtered out` : ""}
       </p>
 
       {recs.map((rec, i) => (
         <JobCard key={rec.job.id || rec.job.source_url || i} rec={rec} resumeId={resumeId} />
       ))}
+
+      {more.length > 0 && (
+        <div className="space-y-3 pt-1">
+          <p className="text-xs font-medium text-gray-300">
+            {recs.length ? "More jobs" : "Jobs found"} ({more.length})
+          </p>
+          {more.slice(0, moreShown).map((rec, i) => (
+            <JobCard key={rec.job.id || rec.job.source_url || `more-${i}`} rec={rec} resumeId={resumeId} />
+          ))}
+          {more.length > moreShown && (
+            <button
+              type="button"
+              onClick={() => setMoreShown((n) => n + MORE_STEP)}
+              className="w-full rounded-lg border border-white/10 py-2 text-xs text-gray-300 hover:bg-white/5"
+            >
+              Show {Math.min(MORE_STEP, more.length - moreShown)} more of {more.length - moreShown}
+            </button>
+          )}
+        </div>
+      )}
 
       {skipped.length > 0 && (
         <div>
@@ -314,7 +379,7 @@ export function JobResults({ results, resumeId }) {
             className="inline-flex items-center gap-1 text-xs text-gray-400 hover:text-gray-200"
           >
             {showSkipped ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-            {skipped.length} skipped (below {threshold}/5)
+            {skipped.length} filtered out
           </button>
           {showSkipped && (
             <ul className="mt-1.5 space-y-1 text-xs text-gray-400">
@@ -338,6 +403,135 @@ export function JobResults({ results, resumeId }) {
           More jobs available: add keys for {missingFeeds.join(" and ")} in Settings.
         </p>
       )}
+    </div>
+  );
+}
+
+/**
+ * One click: write the email (cover letter), attach the resume PDF, and open
+ * it as a Gmail draft. Demo jobs send to your own inbox.
+ */
+function EmailApply({ job, resumeId, kit, buildKit, onSent }) {
+  const demo = isDemoJob(job);
+  // Demo jobs list the demo company's inbox (Veyro's Gmail) in their description.
+  const [to, setTo] = useState(() => findEmail(job.description));
+  const [askEmail, setAskEmail] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+
+  async function send() {
+    setError("");
+    setNote("");
+    const recipient = to.trim();
+    if (!recipient) {
+      setAskEmail(true);
+      return;
+    }
+    // Open the tab now, inside the click, so the browser doesn't block it.
+    const tab = window.open("", "_blank");
+    if (tab) tab.document.write("<p style='font-family:sans-serif'>Preparing your application email...</p>");
+    setBusy(true);
+    try {
+      const ready = kit || (await buildKit());
+      if (!ready) throw new Error("Couldn't write the application letter.");
+      const subject = `Application for ${job.title}${job.company ? ` at ${job.company}` : ""}`;
+      const body = `${ready.cover_letter}\n\nMy resume is attached.`;
+      let pdf = null;
+      let filename = "Resume.pdf";
+      if (resumeId) {
+        try {
+          pdf = await getResumeFile(resumeId);
+        } catch {
+          pdf = null; // older uploads have no stored PDF
+        }
+      }
+      let url;
+      try {
+        url = await createGmailDraft({
+          to: recipient,
+          subject,
+          body,
+          attachment: pdf ? { blob: pdf, filename } : null,
+        });
+        setNote(
+          pdf
+            ? "Opened in Gmail with your resume attached. Press Send there."
+            : "Opened in Gmail. Your resume PDF wasn't stored; attach it before sending."
+        );
+      } catch (err) {
+        if (!(err instanceof GmailNotConnected)) throw err;
+        // Not connected: open a plain compose window and download the PDF to attach.
+        url = gmailComposeUrl({ to: recipient, subject, body });
+        if (pdf) downloadBlob(pdf, filename);
+        setNote(
+          `Opened Gmail with the message filled in.${pdf ? " Your resume was downloaded: attach it, then Send." : ""} ` +
+            "Connect Gmail (Settings) to attach it automatically."
+        );
+      }
+      if (tab) tab.location.href = url;
+      else window.open(url, "_blank");
+      await recordApplication({
+        job_id: job.id,
+        status: "applied",
+        applied_via: "email",
+        contact_email: recipient,
+        cover_letter: ready.cover_letter,
+      });
+      onSent?.();
+    } catch (err) {
+      tab?.close();
+      setError(extractApiError(err, err.message || "Couldn't prepare the email."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mt-2 border-t border-white/10 pt-2">
+      {askEmail && !to && (
+        <p className="mb-1 text-[11px] text-gray-400">
+          This listing shows no email address. Enter the company's or recruiter's email:
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {(askEmail || to) && (
+          <input
+            type="email"
+            value={to}
+            onChange={(e) => setTo(e.target.value)}
+            placeholder="hr@company.com"
+            className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#080b14] px-2 py-1.5 text-xs text-gray-100 outline-none focus:border-blue-500"
+          />
+        )}
+        <button
+          type="button"
+          onClick={send}
+          disabled={busy}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-60"
+        >
+          {busy ? <Loader2 size={12} className="animate-spin" /> : <Mail size={12} />}
+          {busy ? "Preparing email..." : "Apply by email"}
+        </button>
+        {authEnabled && !getGmailToken() && (
+          <button
+            type="button"
+            onClick={() => connectGmail()}
+            className="text-[11px] text-blue-300 hover:underline"
+            title="Lets Veyro create Gmail drafts with your resume attached"
+          >
+            Connect Gmail to attach the PDF
+          </button>
+        )}
+      </div>
+      {demo && (
+        <p className="mt-1 text-[11px] text-yellow-300/80">
+          Demo job: send it to the demo company ({to || "Veyro's inbox"}). About 30 s later the company
+          replies to your Gmail and to Messages, with an interview date if you're selected.
+        </p>
+      )}
+      {note && <p className="mt-1 text-xs text-green-300">{note}</p>}
+      {error && <p className="mt-1 text-xs text-red-300">{error}</p>}
     </div>
   );
 }

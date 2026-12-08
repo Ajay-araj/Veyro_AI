@@ -1,7 +1,7 @@
 import axios from "axios";
 import { getAccessToken, signOut } from "../auth/supabase";
 
-const API_BASE_URL =
+export const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
 
 export const apiClient = axios.create({
@@ -269,4 +269,56 @@ export async function renameConversation(id, title) {
 
 export async function deleteConversation(id) {
   await apiClient.delete(`/conversations/${id}`);
+}
+
+/** The original PDF of a stored resume, as a Blob. */
+export async function getResumeFile(resumeId) {
+  const { data } = await apiClient.get(`/resumes/${resumeId}/file`, { responseType: "blob" });
+  return data;
+}
+
+export async function getDemoJobs() {
+  const { data } = await apiClient.get("/demo/jobs");
+  return data;
+}
+
+export async function seedDemoApplications() {
+  const { data } = await apiClient.post("/demo/seed");
+  return data;
+}
+
+export async function clearDemoData() {
+  const { data } = await apiClient.delete("/demo");
+  return data;
+}
+
+export async function listMessages() {
+  const { data } = await apiClient.get("/messages");
+  return data;
+}
+
+export async function getUnreadCount() {
+  const { data } = await apiClient.get("/messages/unread-count");
+  return data.unread || 0;
+}
+
+export async function markMessageRead(id) {
+  const { data } = await apiClient.post(`/messages/${id}/read`);
+  return data;
+}
+
+/** Keep a copy, in Messages, of an email the user sent from their Gmail. */
+export async function recordSentMessage(payload) {
+  const { data } = await apiClient.post("/messages/sent", payload);
+  return data;
+}
+
+export async function getSupportInfo() {
+  const { data } = await apiClient.get("/support");
+  return data;
+}
+
+export async function sendSupportRequest(payload) {
+  const { data } = await apiClient.post("/support", payload);
+  return data;
 }

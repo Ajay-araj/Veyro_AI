@@ -172,7 +172,13 @@ def _preferences_text(request: JobRecommendationsRequest) -> str:
             f"Expected salary: at least {request.min_salary:,} a year "
             f"(about {request.min_salary // 12:,} a month), local currency"
         )
+    if request.about_candidate and request.about_candidate.strip():
+        lines.append(f"In their own words: {request.about_candidate.strip()}")
     return "\n".join(lines) or "No stated preferences; judge from the resume."
+
+
+SEARCH_POOL = 80  # listings fetched per search (all sources and titles together)
+MAX_MORE_JOBS = 80
 
 
 class JobRecommender:
@@ -197,10 +203,9 @@ class JobRecommender:
     ) -> JobRecommendationsResponse:
         """Discover jobs and rank them by transparent resume/skill match."""
         search_resp, resume_id, filename, resume_text, candidate_skills = (
-            # Fetch a larger pool, since strict matching leaves many out.
+            # Fetch a large pool: every job found is scored and listed.
             self.discovery_service.search_jobs(
-                db,
-                request.model_copy(update={"limit": 30}) if request.strict_match else request,
+                db, request.model_copy(update={"limit": max(request.limit, SEARCH_POOL)})
             )
         )
 
@@ -304,18 +309,12 @@ class JobRecommender:
                 key=lambda item: (item.fit_score or 0.0, item.match_score), reverse=True
             )
             kept = [r for r in recommendations if (r.fit_score or 0.0) >= request.min_fit_score]
-            skipped = [
-                SkippedJob(
-                    title=r.job.title,
-                    company=r.job.company,
-                    source_url=r.job.source_url,
-                    fit_score=r.fit_score or 0.0,
-                    summary=r.fit_summary,
-                )
-                for r in recommendations
-                if (r.fit_score or 0.0) < request.min_fit_score
-            ]
+            below = [r for r in recommendations if (r.fit_score or 0.0) < request.min_fit_score]
+            # Worth applying beyond the card limit, then the lower scores: all listed.
+            more_jobs = kept[request.limit:] + below
             recommendations = kept
+        else:
+            more_jobs = recommendations[request.limit:]
 
         return JobRecommendationsResponse(
             resume_id=resume_id,
@@ -323,6 +322,7 @@ class JobRecommender:
             candidate_skills=candidate_skills,
             total_candidates_evaluated=len(recommendations),
             recommendations=recommendations[: request.limit],
+            more_jobs=more_jobs[:MAX_MORE_JOBS],
             source_statuses=search_resp.source_statuses,
             search_links=search_resp.search_links,
             provider=used_provider,

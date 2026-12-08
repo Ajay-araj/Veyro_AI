@@ -83,11 +83,14 @@ def transcribe(
     """
     if not audio:
         raise SarvamError("The recording is empty.")
+    # Browsers label recordings "audio/webm;codecs=opus"; Sarvam only accepts
+    # the bare type ("audio/webm"), so drop the parameters.
+    mime = (content_type or "").split(";", 1)[0].strip().lower() or "audio/webm"
     try:
         response = requests.post(
             f"{_BASE_URL}/speech-to-text",
             headers=_headers(),
-            files={"file": (filename or "speech.webm", audio, content_type or "audio/webm")},
+            files={"file": (filename or "speech.webm", audio, mime)},
             data={
                 "model": _STT_MODEL,
                 "mode": "transcribe",
@@ -155,6 +158,25 @@ def translate(text: str, source: str, target: str) -> str:
 def needs_detection(text: str) -> bool:
     """True if the text has letters outside Latin script (Devanagari, Tamil, ...)."""
     return any(ch.isalpha() and ord(ch) > 0x024F for ch in text or "")
+
+
+def transliterate(text: str, target: str) -> str:
+    """Write romanized text (e.g. "Enikku joli venam") in the target language's script."""
+    try:
+        response = requests.post(
+            f"{_BASE_URL}/transliterate",
+            headers={**_headers(), "Content-Type": "application/json"},
+            json={
+                "input": text[:1000],
+                "source_language_code": "en-IN",
+                "target_language_code": target,
+            },
+            timeout=_TIMEOUT,
+        )
+    except requests.RequestException as exc:
+        raise SarvamError(f"Could not reach Sarvam ({type(exc).__name__}).") from exc
+    _raise_for(response, "transliteration")
+    return response.json().get("transliterated_text") or text
 
 
 def detect_language(text: str) -> Optional[str]:

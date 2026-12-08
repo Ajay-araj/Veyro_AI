@@ -17,7 +17,7 @@ from app.services.job_schemas import JobRecommendationItem
 logger = logging.getLogger("veyro.fit_scorer")
 
 BATCH_SIZE = 8
-MAX_SCORED = 24
+MAX_SCORED = 48
 _RESUME_CHARS = 6000
 _JOB_CHARS = 700
 
@@ -26,7 +26,11 @@ _SYSTEM_PROMPT = (
     "worth applying it is from 1 to 5 (decimals allowed):\n"
     "5 = strong fit on role, skills, experience and salary; 4 = good fit, worth applying; "
     "3 = partial fit, probably a long shot; 2 = weak fit; 1 = wrong role or level.\n"
-    "Judge only from the resume and the job text. Experience: penalise jobs asking for far "
+    "Judge only from what is given about the candidate (their resume, their own words, or "
+    "both) and the job text. When the candidate says what work they want or what they are good "
+    "at (for example languages or communication), judge the role against that, not only the "
+    "resume; do not penalise a job for needing skills outside the resume if it fits what they "
+    "asked for. Experience: penalise jobs asking for far "
     "more years than the resume shows. Salary: if the job states pay below the candidate's "
     "expectation, lower the score; if pay is not stated, say 'not stated' and do not penalise.\n"
     "Return JSON only: {\"scores\": [{\"i\": <job index>, \"score\": <1-5>, "
@@ -70,7 +74,7 @@ def _score_batch(
 ) -> Dict[int, Dict[str, Any]]:
     jobs_text = "\n\n".join(_job_line(i, item) for i, item in enumerate(batch))
     prompt = (
-        f"Candidate resume:\n{resume_text[:_RESUME_CHARS]}\n\n"
+        f"Candidate resume:\n{resume_text[:_RESUME_CHARS] or '(not used for this search)'}\n\n"
         f"Candidate preferences:\n{preferences}\n\n"
         f"Jobs:\n{untrusted(jobs_text)}\n\n"
         f"Score all {len(batch)} jobs and return JSON only."
@@ -105,8 +109,10 @@ def score_fit(
     for item in items:
         item.fit_score = deterministic_fit(item.match_score)
         item.fit_summary = item.recommendation_reason
-    if ai_service is None or not (resume_text or "").strip() or not items:
+    if ai_service is None or not items:
         return False
+    if not (resume_text or "").strip() and "In their own words:" not in preferences:
+        return False  # nothing to judge the candidate by
 
     top = items[:MAX_SCORED]
     batches = [top[i : i + BATCH_SIZE] for i in range(0, len(top), BATCH_SIZE)]

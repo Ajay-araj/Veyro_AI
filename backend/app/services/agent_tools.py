@@ -86,6 +86,10 @@ class ListApplicationsArgs(BaseModel):
 
 class DiscoverJobsArgs(BaseModel):
     role: Optional[str] = Field(default=None, max_length=255)
+    # Up to 3 job titles to search (role, if given, counts as the first).
+    roles: Optional[List[str]] = Field(default=None, max_length=3)
+    # What the user said about themselves, in their words; jobs are scored on it.
+    about_me: Optional[str] = Field(default=None, max_length=2000)
     skills: Optional[List[str]] = None
     location: Optional[str] = Field(default=None, max_length=255)
     work_mode: Optional[str] = Field(default=None, max_length=50)
@@ -94,7 +98,7 @@ class DiscoverJobsArgs(BaseModel):
     match_with_resume: bool = True
     # Yearly, in the job's local currency (INR for India). Monthly figures x 12.
     min_salary: Optional[int] = Field(default=None, ge=0)
-    limit: int = Field(default=8, ge=1, le=10)
+    limit: int = Field(default=10, ge=1, le=20)
 
 
 @dataclass
@@ -379,8 +383,15 @@ def _run_discover_jobs(
     )
     if eff_resume_id is None and profile.default_resume_id is not None:
         eff_resume_id = profile.default_resume_id
+    titles: List[str] = []
+    for title in [args.role] + list(args.roles or []):
+        cleaned = (title or "").strip()
+        if cleaned and cleaned.lower() not in {t.lower() for t in titles}:
+            titles.append(cleaned[:255])
     req = JobRecommendationsRequest(
-        role=args.role or profile.target_role,
+        role=titles[0] if titles else profile.target_role,
+        extra_roles=titles[1:3],
+        about_candidate=(args.about_me or "").strip() or None,
         skills=list(args.skills or []),
         location=args.location or profile.location,
         work_mode=args.work_mode or profile.work_mode,
@@ -392,6 +403,9 @@ def _run_discover_jobs(
         # in parallel batches, and jobs below 4 are skipped.
         use_ai_matching=False,
         fit_scoring=True,
+        # Filtering by the resume's core skills only makes sense when the
+        # search is about the resume; otherwise the AI score decides.
+        strict_match=args.match_with_resume,
     )
     recommender = JobRecommender(
         discovery_service=ctx.job_discovery_service or JobDiscoveryService()
@@ -490,6 +504,13 @@ def format_job_results(data: Dict[str, Any], *, limit: int = 10) -> str:
         )
     if not recs:
         lines.append("No listings matched from the searchable job sources.")
+    more = data.get("more_jobs") or []
+    if more:
+        below = sum(1 for j in more if (j.get("fit_score") or 0) < (data.get("min_fit_score") or 4))
+        lines.append(
+            f"{len(more)} more job(s) are listed under the cards ({below} of them scored below "
+            f"{data.get('min_fit_score') or 4:g}/5)."
+        )
     skipped = data.get("skipped") or []
     if skipped:
         lines.append(
@@ -598,10 +619,14 @@ class AgentToolRegistry:
             "discover_jobs": RegisteredTool(
                 name="discover_jobs",
                 description=(
-                    "Search permitted job sources and rank matching opportunities against the user's "
-                    "resume and preferences (role, skills, location, work_mode, experience_level), "
-                    "returning preserved source URLs and LinkedIn/Naukri search links. "
-                    "Args: {role?: str, skills?: list[str], location?: str, work_mode?: str, "
+                    "Search live job feeds (LinkedIn, Naukri, Indeed and company sites via "
+                    "Google for Jobs, plus Adzuna, Jooble, Remotive) and score each job 1-5 for "
+                    "the user. roles: up to 3 concrete job titles to search, taken from the "
+                    "user's message. about_me: what the user said about themselves (skills, "
+                    "languages, strengths, wishes) in their words. match_with_resume: false when "
+                    "the request is about other work than the resume shows. "
+                    "Args: {role?: str, roles?: list[str], about_me?: str, skills?: list[str], "
+                    "location?: str, work_mode?: str, "
                     "experience_level?: str, resume_id?: int, match_with_resume?: bool, "
                     "min_salary?: int (yearly, local currency; multiply a monthly figure by 12), "
                     "limit?: int}."

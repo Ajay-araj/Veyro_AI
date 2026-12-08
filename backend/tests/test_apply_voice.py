@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import sys
 import unittest
+import unittest.mock
 from unittest.mock import patch
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -204,6 +205,16 @@ class TestSarvamChunking(unittest.TestCase):
         self.assertTrue(all(len(p) <= 1800 for p in pieces))
         self.assertEqual("".join(pieces).replace("\n", "").replace(" ", ""),
                          text.replace("\n", "").replace(" ", ""))
+
+    def test_browser_codec_suffix_is_dropped_from_the_upload_type(self) -> None:
+        # Sarvam rejects "audio/webm;codecs=opus" (400) but accepts "audio/webm".
+        response = unittest.mock.MagicMock(status_code=200)
+        response.json.return_value = {"transcript": "hello", "language_code": "en-IN"}
+        with patch.object(sarvam, "_api_key", return_value="k"), \
+                patch.object(sarvam.requests, "post", return_value=response) as post:
+            sarvam.transcribe(b"audio-bytes", "speech.webm", "audio/webm;codecs=opus")
+        _name, _data, sent_type = post.call_args.kwargs["files"]["file"]
+        self.assertEqual(sent_type, "audio/webm")
 
 
 if __name__ == "__main__":

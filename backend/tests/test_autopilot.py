@@ -52,7 +52,7 @@ def _listing(title, description="Python developer role", skills=("Python",)):
 class TestJobFeeds(unittest.TestCase):
     def test_no_link_only_sources_by_default(self) -> None:
         names = [s.name for s in default_job_sources()]
-        self.assertEqual(names, ["jsearch", "jooble", "adzuna", "remotive"])
+        self.assertEqual(names, ["jsearch", "jobspipe", "careerjet", "jooble", "adzuna", "remotive"])
 
     def test_jsearch_parses_jobs_and_monthly_salary(self) -> None:
         session = MagicMock()

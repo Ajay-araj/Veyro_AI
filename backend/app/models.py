@@ -2,7 +2,7 @@
 
 import json
 
-from sqlalchemy import Column, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Column, ForeignKey, Integer, String, Text, UniqueConstraint, false
 from sqlalchemy.orm import declared_attr
 from sqlalchemy.types import TypeDecorator, UserDefinedType
 
@@ -128,6 +128,40 @@ class JobApplication(OwnedMixin, Base):
     notes = Column(Text, nullable=True)
     created_at = Column(UTCDateTime(), nullable=False)
     updated_at = Column(UTCDateTime(), nullable=False)
+    # Demo applications (for showing the app) are kept apart from real ones.
+    is_demo = Column(Boolean, nullable=False, default=False, server_default=false())
+    applied_via = Column(String(20), nullable=True)  # "email" or "link"
+    contact_email = Column(String(255), nullable=True)
+    # Demo only: when the simulated company reply (accepted / rejected) arrives.
+    reply_due_at = Column(UTCDateTime(), nullable=True)
+    # Interview arranged by the company (demo replies fill these in).
+    interview_at = Column(UTCDateTime(), nullable=True)
+    interview_mode = Column(String(20), nullable=True)  # "online" or "in_person"
+    interview_place = Column(String(500), nullable=True)
+    interviewer_name = Column(String(255), nullable=True)
+    interviewer_email = Column(String(255), nullable=True)
+
+
+class InboxMessage(OwnedMixin, Base):
+    """A message in the user's Messages section: company replies, interview
+    invites, support requests and the emails the user sent from Veyro."""
+
+    __tablename__ = "inbox_messages"
+
+    id = Column(Integer, primary_key=True, index=True)
+    application_id = Column(Integer, nullable=True, index=True)
+    direction = Column(String(3), nullable=False)  # "in" (to the user) or "out" (from the user)
+    kind = Column(String(20), nullable=False)  # reply, interview, support, sent
+    sender_name = Column(String(255), nullable=True)
+    sender_email = Column(String(255), nullable=True)
+    recipient_email = Column(String(255), nullable=True)
+    subject = Column(String(500), nullable=False)
+    body = Column(Text, nullable=False)
+    is_demo = Column(Boolean, nullable=False, default=False, server_default=false())
+    is_read = Column(Boolean, nullable=False, default=False, server_default=false())
+    # True when a real email was also delivered (not only shown in Veyro).
+    emailed = Column(Boolean, nullable=False, default=False, server_default=false())
+    created_at = Column(UTCDateTime(), nullable=False)
 
 
 class UserProfile(OwnedMixin, Base):

@@ -12,6 +12,9 @@ class JobSearchRequest(BaseModel):
     """Request payload for POST /jobs/search."""
 
     role: Optional[str] = Field(default=None, max_length=255)
+    # Other job titles to search as well (e.g. "customer support" and
+    # "translator" for someone with languages); each is one more query per source.
+    extra_roles: List[str] = Field(default_factory=list, max_length=2)
     skills: List[str] = Field(default_factory=list)
     location: Optional[str] = Field(default=None, max_length=255)
     work_mode: Optional[str] = Field(default=None, max_length=50)
@@ -22,7 +25,7 @@ class JobSearchRequest(BaseModel):
     # Yearly minimum salary in local currency. Only Adzuna can filter on it;
     # jobs from other sources have no salary and are kept.
     min_salary: Optional[int] = Field(default=None, ge=0)
-    limit: int = Field(default=10, ge=1, le=30)
+    limit: int = Field(default=10, ge=1, le=100)
 
 
 class NormalizedJobListing(BaseModel):
@@ -78,6 +81,9 @@ class JobRecommendationsRequest(JobSearchRequest):
     # Score each job 1-5 with the AI (in batches) and skip those below min_fit_score.
     fit_scoring: bool = False
     min_fit_score: float = Field(default=4.0, ge=1.0, le=5.0)
+    # What the person said about themselves (skills, languages, what they
+    # want). Jobs are scored against it, alongside or instead of the resume.
+    about_candidate: Optional[str] = Field(default=None, max_length=2000)
 
 
 class JobRecommendationItem(BaseModel):
@@ -125,3 +131,5 @@ class JobRecommendationsResponse(BaseModel):
     scanned_count: int = 0
     min_fit_score: Optional[float] = None
     skipped: List[SkippedJob] = Field(default_factory=list)
+    # Every other job found, scored, below the main cards (lower scores included).
+    more_jobs: List[JobRecommendationItem] = Field(default_factory=list)

@@ -94,7 +94,10 @@ def agent_chat(
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
         payload = payload.model_copy(update={"message": message_english})
 
-    add_message(db, conversation, "user", original_message, content_english=message_english)
+    add_message(
+        db, conversation, "user", original_message, content_english=message_english,
+        payload={"attachment": payload.attachment_name} if payload.attachment_name else None,
+    )
 
     result = agent.run(
         payload,

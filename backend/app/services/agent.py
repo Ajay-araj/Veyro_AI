@@ -40,8 +40,16 @@ _AGENT_SYSTEM_PROMPT = (
     "You are Veyro, a job-finding assistant. Your main job: find jobs worth applying to for the "
     "user, using their resume and profile (target role, location, expected salary), and help "
     "them apply. You also answer career questions with the tools below.\n"
-    "When the user asks for jobs, call discover_jobs. Fill role, location, experience level and "
-    "min_salary from the message, else leave them out: the user's saved profile fills the gaps.\n\n"
+    "When the user asks for jobs, call discover_jobs. Fill location, experience level and "
+    "min_salary from the message, else leave them out: the user's saved profile fills the gaps.\n"
+    "Job titles: job sites search by title, so turn what the user describes into up to 3 "
+    "concrete titles in roles. Examples: languages and communication skills -> ['customer "
+    "support executive', 'bilingual voice process', 'translator']; good with people -> "
+    "['sales executive', 'front office executive']. If they name a title, use it.\n"
+    "When the user describes skills, languages or wishes, pass them in about_me. If the request "
+    "is about different work than the resume (or 'any job'), set match_with_resume to false so "
+    "the jobs are not judged by the resume's tech skills. 'Anywhere in India' -> location "
+    "'India'.\n\n"
     "How to write answers (the chat shows them as Markdown):\n"
     "- Be brief and warm: 2-6 short sentences or a few bullets. Plain words, no jargon.\n"
     "- Never use # headings, horizontal rules (---), tables, or the words 'tool', 'RAG', "
@@ -88,7 +96,7 @@ MAX_OBSERVATION_DATA_CHARS = 1500
 def _agent_time_budget_seconds() -> float:
     """Total time one agent request may spend before it stops and reports."""
     try:
-        return max(10.0, float(os.getenv("AGENT_TIME_BUDGET_SECONDS", "60")))
+        return max(10.0, float(os.getenv("AGENT_TIME_BUDGET_SECONDS", "90")))
     except ValueError:
         return 60.0
 

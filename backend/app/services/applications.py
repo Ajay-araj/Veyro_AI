@@ -20,9 +20,10 @@ from app.services.career_tools_common import (
     optional_clean_str,
     untrusted,
 )
+from app.services.demo_data import deliver_due_replies, is_demo_url, schedule_reply
 from app.services.job_schemas import NormalizedJobListing
 
-ApplicationStatus = Literal["saved", "applied", "interview", "offer", "rejected"]
+ApplicationStatus = Literal["saved", "applied", "interview", "offer", "accepted", "rejected"]
 
 _DRAFT_SYSTEM_PROMPT = """\
 You prepare a complete job application kit for a candidate, using only facts from their \
@@ -69,6 +70,8 @@ class ApplicationDraftResponse(BaseModel):
 class ApplicationCreate(BaseModel):
     job_id: int
     status: ApplicationStatus = "applied"
+    applied_via: Optional[Literal["email", "link"]] = None
+    contact_email: Optional[str] = Field(default=None, max_length=255)
     cover_letter: Optional[str] = Field(default=None, max_length=20000)
     notes: Optional[str] = Field(default=None, max_length=5000)
 
@@ -93,6 +96,15 @@ class ApplicationRecord(BaseModel):
     notes: Optional[str] = None
     created_at: datetime
     updated_at: datetime
+    is_demo: bool = False
+    applied_via: Optional[str] = None
+    contact_email: Optional[str] = None
+    reply_due_at: Optional[datetime] = None
+    interview_at: Optional[datetime] = None
+    interview_mode: Optional[str] = None
+    interview_place: Optional[str] = None
+    interviewer_name: Optional[str] = None
+    interviewer_email: Optional[str] = None
 
 
 def _job_text(job: NormalizedJobListing) -> str:
@@ -166,6 +178,12 @@ def record_application(
         )
         db.add(record)
     record.status = payload.status
+    record.is_demo = is_demo_url(job.source_url)
+    if payload.applied_via is not None:
+        record.applied_via = payload.applied_via
+    if payload.contact_email is not None:
+        record.contact_email = payload.contact_email.strip() or None
+    schedule_reply(record)
     if payload.cover_letter is not None:
         record.cover_letter = payload.cover_letter
     if payload.notes is not None:
@@ -177,6 +195,7 @@ def record_application(
 
 
 def list_applications(db: Session, status: Optional[str] = None) -> List[JobApplication]:
+    deliver_due_replies(db)  # demo companies "reply" when their time comes
     query = db.query(JobApplication)
     if status:
         query = query.filter(JobApplication.status == status)

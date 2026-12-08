@@ -131,14 +131,23 @@ def _user_for_claims(claims: dict) -> int:
         db.close()
 
 
-def resolve_user_id(request: Request) -> int:
+def user_id_for_token(token: Optional[str]) -> int:
+    """The signed-in user's id for a bare token (the local user when auth is off)."""
     from app.database import LOCAL_USER_ID
 
     if not auth_enabled():
         return LOCAL_USER_ID
+    token = (token or "").strip()
+    if not token:
+        raise _unauthorized("Please sign in.")
+    return _user_for_claims(verify_token(token))
+
+
+def resolve_user_id(request: Request) -> int:
+    if not auth_enabled():
+        return user_id_for_token(None)
     header = request.headers.get("authorization") or ""
     scheme, _, token = header.partition(" ")
     if scheme.lower() != "bearer" or not token.strip():
         raise _unauthorized("Please sign in.")
-    claims = verify_token(token.strip())
-    return _user_for_claims(claims)
+    return user_id_for_token(token)

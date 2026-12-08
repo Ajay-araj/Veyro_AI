@@ -5,6 +5,7 @@ import {
   getConversation,
   getHealth,
   getProfile,
+  getUnreadCount,
   listConversations,
   listResumes,
   renameConversation,
@@ -13,6 +14,9 @@ import {
 import AgentChatPanel from "./components/AgentChatPanel";
 import { toAssistantMessage } from "./chatMessages";
 import ApplicationsDrawer from "./components/ApplicationsDrawer";
+import DemoJobsDrawer from "./components/DemoJobsDrawer";
+import MessagesDrawer from "./components/MessagesDrawer";
+import SupportModal from "./components/SupportModal";
 import SettingsModal from "./components/SettingsModal";
 import Sidebar from "./components/Sidebar";
 
@@ -30,6 +34,22 @@ export default function App({ user = null }) {
   const [profile, setProfile] = useState(null);
   const [resumes, setResumes] = useState([]);
   const [applicationsOpen, setApplicationsOpen] = useState(false);
+  const [demoOpen, setDemoOpen] = useState(false);
+  const [messagesOpen, setMessagesOpen] = useState(false);
+  const [supportOpen, setSupportOpen] = useState(false);
+  const [unread, setUnread] = useState(0);
+
+  const refreshUnread = useCallback(() => {
+    getUnreadCount()
+      .then(setUnread)
+      .catch(() => {});
+  }, []);
+  // New company replies show as a count on Messages, checked every 15 s.
+  useEffect(() => {
+    refreshUnread();
+    const timer = setInterval(refreshUnread, 15000);
+    return () => clearInterval(timer);
+  }, [refreshUnread]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [aiWarning, setAiWarning] = useState("");
   const [loadError, setLoadError] = useState("");
@@ -95,7 +115,7 @@ export default function App({ user = null }) {
       setMessages(
         detail.messages.map((m) =>
           m.role === "user"
-            ? { role: "user", content: m.content }
+            ? { role: "user", content: m.content, attachment: m.payload?.attachment || null }
             : toAssistantMessage({ ...m.payload, content: m.content, content_english: m.content_english })
         )
       );
@@ -141,6 +161,19 @@ export default function App({ user = null }) {
           setApplicationsOpen(true);
           closeSidebarOnMobile();
         }}
+        onOpenDemoJobs={() => {
+          setDemoOpen(true);
+          closeSidebarOnMobile();
+        }}
+        onOpenMessages={() => {
+          setMessagesOpen(true);
+          closeSidebarOnMobile();
+        }}
+        onOpenSupport={() => {
+          setSupportOpen(true);
+          closeSidebarOnMobile();
+        }}
+        unreadMessages={unread}
         onOpenSettings={() => {
           setSettingsOpen(true);
           closeSidebarOnMobile();
@@ -186,6 +219,26 @@ export default function App({ user = null }) {
       </main>
 
       {applicationsOpen && <ApplicationsDrawer onClose={() => setApplicationsOpen(false)} />}
+      {messagesOpen && (
+        <MessagesDrawer
+          onClose={() => {
+            setMessagesOpen(false);
+            refreshUnread();
+          }}
+          onChanged={refreshUnread}
+        />
+      )}
+      {supportOpen && <SupportModal onClose={() => setSupportOpen(false)} onSent={refreshUnread} />}
+      {demoOpen && (
+        <DemoJobsDrawer
+          resumeId={profile?.default_resume_id || resumes[0]?.id || null}
+          onClose={() => setDemoOpen(false)}
+          onOpenApplications={() => {
+            setDemoOpen(false);
+            setApplicationsOpen(true);
+          }}
+        />
+      )}
       {settingsOpen && (
         <SettingsModal
           profile={profile}
