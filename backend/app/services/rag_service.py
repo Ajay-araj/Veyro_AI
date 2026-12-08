@@ -1,18 +1,23 @@
-"""RAG indexing and vector database lifecycle management using ChromaDB."""
+"""RAG indexing: chunk, embed and store user documents in the knowledge_chunks table.
+
+This replaced ChromaDB. Chunks live in the main database next to the rows they
+came from, each owned by that row's user. On Postgres with pgvector, search
+runs in the database (see retrieval_service).
+"""
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import json
 import logging
-import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-import chromadb
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.database import BASE_DIR
-from app.models import JobDescription, LearningResource, Resume, UserMemory
+from app.database import BASE_DIR, SessionLocal, allow_all_users, bind_user
+from app.models import JobDescription, KnowledgeChunk, LearningResource, Resume, UserMemory
 from app.services.chunking_service import (
     TextChunk,
     chunk_document,
@@ -24,7 +29,6 @@ from app.services.resume_parser import extract_pages_from_pdf
 
 logger = logging.getLogger("veyro.rag_service")
 
-DEFAULT_COLLECTION_NAME = "veyro_knowledge"
 DEFAULT_SCOPE = "default"
 VALID_SOURCE_TYPES = ("resume", "memory", "job_description", "learning_resource")
 
@@ -39,84 +43,56 @@ def _same_text(pages: Sequence[Tuple[int, str]], stored_text: Optional[str]) -> 
     return from_file == sorted((stored_text or "").split())
 
 
-def get_chroma_path() -> Path:
-    """Return the configured persistent directory path for ChromaDB."""
-    raw = os.getenv("CHROMA_DB_PATH", "").strip()
-    if raw:
-        return Path(raw)
-    return BASE_DIR / "chroma_db"
-
-
 class RAGService:
-    """Manages chunking, embedding, deduplication, and persistence in ChromaDB."""
+    """Chunks, embeds, deduplicates and stores documents in knowledge_chunks."""
 
     def __init__(
         self,
         *,
-        chroma_path: Optional[Path] = None,
-        collection_name: str = DEFAULT_COLLECTION_NAME,
+        session_factory: Optional[Callable[[], Session]] = None,
         embedding_service: Optional[EmbeddingService] = None,
         uploads_dir: Optional[Path] = None,
     ) -> None:
-        self.chroma_path = Path(chroma_path) if chroma_path is not None else get_chroma_path()
-        self.chroma_path.mkdir(parents=True, exist_ok=True)
-        self.collection_name = collection_name
+        self.session_factory = session_factory or SessionLocal
         self.embedding_service = embedding_service or EmbeddingService()
         self.uploads_dir = Path(uploads_dir) if uploads_dir is not None else BASE_DIR / "uploads"
 
-        self.client = chromadb.PersistentClient(path=str(self.chroma_path))
-        self.collection = self.client.get_or_create_collection(
-            name=self.collection_name,
-            metadata={"hnsw:space": "cosine"},
-        )
-
     def close(self) -> None:
-        """Close the ChromaDB client cleanly."""
-        if hasattr(self.client, "close"):
-            try:
-                self.client.close()
-            except Exception:
-                pass
+        """Nothing to release: chunks live in the main database."""
 
-    @staticmethod
-    def _source_filter(source_type: str, source_id: int) -> Dict[str, Any]:
-        """Build a ChromaDB metadata filter matching a single source."""
-        return {
-            "$and": [
-                {"source_type": source_type},
-                {"source_id": int(source_id)},
-            ]
-        }
+    def _session(self, user_id: Optional[int]) -> Session:
+        db = self.session_factory()
+        if user_id is None:
+            return allow_all_users(db)
+        return bind_user(db, user_id)
 
-    def _get_existing_source_records(self, source_type: str, source_id: int) -> Dict[str, Any]:
-        """Return existing Chroma IDs and metadatas for (source_type, source_id)."""
-        return self.collection.get(
-            where=self._source_filter(source_type, source_id),
-            include=["metadatas"],
-        )
-
-    def delete_source(self, source_type: str, source_id: int) -> int:
-        """Delete all indexed chunks belonging to (source_type, source_id)."""
+    def delete_source(self, source_type: str, source_id: int, *, user_id: Optional[int] = None) -> int:
+        """Delete all chunks of (source_type, source_id); only the user's own when user_id is given."""
         if source_type not in VALID_SOURCE_TYPES:
             raise ValueError(f"Unsupported source_type '{source_type}'.")
-
-        existing = self._get_existing_source_records(source_type, source_id)
-        ids = existing.get("ids") or []
-        if not ids:
-            return 0
-
-        self.collection.delete(ids=ids)
-        logger.info(
-            "Deleted %d indexed chunk(s) for source_type=%s source_id=%s",
-            len(ids),
-            source_type,
-            source_id,
-        )
-        return len(ids)
+        db = self._session(user_id)
+        try:
+            deleted = (
+                db.query(KnowledgeChunk)
+                .filter(KnowledgeChunk.source_type == source_type, KnowledgeChunk.source_id == int(source_id))
+                .delete(synchronize_session=False)
+            )
+            db.commit()
+        finally:
+            db.close()
+        if deleted:
+            logger.info(
+                "Deleted %d indexed chunk(s) for source_type=%s source_id=%s",
+                deleted,
+                source_type,
+                source_id,
+            )
+        return deleted
 
     def _index_chunks(
         self,
         *,
+        user_id: int,
         source_type: str,
         source_id: int,
         chunks: Sequence[TextChunk],
@@ -124,7 +100,7 @@ class RAGService:
         base_metadata: Dict[str, Any],
         force: bool = False,
     ) -> Dict[str, Any]:
-        """Chunk, deduplicate, embed, and upsert chunks for a single source."""
+        """Embed and store chunks for one source, skipping unchanged content."""
         if not chunks:
             return {
                 "source_type": source_type,
@@ -133,72 +109,76 @@ class RAGService:
                 "chunks_indexed": 0,
             }
 
-        existing = self._get_existing_source_records(source_type, source_id)
-        existing_ids = existing.get("ids") or []
-        existing_metas = existing.get("metadatas") or []
-
-        if existing_ids and not force:
-            existing_hash = (
-                existing_metas[0].get("content_hash")
-                if existing_metas and isinstance(existing_metas[0], dict)
-                else None
+        db = self._session(user_id)
+        try:
+            existing = (
+                db.query(KnowledgeChunk.content_hash)
+                .filter(KnowledgeChunk.source_type == source_type, KnowledgeChunk.source_id == int(source_id))
+                .all()
             )
-            if existing_hash == content_hash:
+            if existing and not force and existing[0][0] == content_hash:
                 return {
                     "source_type": source_type,
                     "source_id": source_id,
                     "status": "skipped_duplicate",
-                    "chunks_indexed": len(existing_ids),
+                    "chunks_indexed": len(existing),
                 }
 
-        status = "updated" if existing_ids else "indexed"
-        if existing_ids:
-            self.collection.delete(ids=existing_ids)
+            # Embed before deleting, so a failed embedding keeps the old chunks.
+            texts = [chunk.text for chunk in chunks]
+            embeddings = self.embedding_service.embed_documents(texts)
+            status = "updated" if existing else "indexed"
+            db.query(KnowledgeChunk).filter(
+                KnowledgeChunk.source_type == source_type, KnowledgeChunk.source_id == int(source_id)
+            ).delete(synchronize_session=False)
 
-        texts = [chunk.text for chunk in chunks]
-        embeddings = self.embedding_service.embed_documents(texts)
-        indexed_at = datetime.now(timezone.utc).isoformat()
-
-        ids: List[str] = []
-        metadatas: List[Dict[str, Any]] = []
-        for chunk in chunks:
-            ids.append(f"{source_type}:{source_id}:{chunk.chunk_index}")
-            meta: Dict[str, Any] = {
-                "source_type": source_type,
-                "source_id": int(source_id),
-                "chunk_index": int(chunk.chunk_index),
-                "content_hash": content_hash,
-                "indexed_at": indexed_at,
-                "scope": DEFAULT_SCOPE,
-            }
-            for key, value in base_metadata.items():
-                if value is not None:
-                    meta[key] = value
-            if chunk.page_number is not None:
-                meta["page_number"] = int(chunk.page_number)
-            if chunk.section:
-                meta["section"] = chunk.section
-            metadatas.append(meta)
-
-        self.collection.upsert(
-            ids=ids,
-            embeddings=embeddings,
-            documents=texts,
-            metadatas=metadatas,
-        )
+            indexed_at = datetime.now(timezone.utc)
+            for chunk, vector in zip(chunks, embeddings):
+                meta: Dict[str, Any] = {
+                    "source_type": source_type,
+                    "source_id": int(source_id),
+                    "chunk_index": int(chunk.chunk_index),
+                    "content_hash": content_hash,
+                    "indexed_at": indexed_at.isoformat(),
+                    "scope": DEFAULT_SCOPE,
+                }
+                for key, value in base_metadata.items():
+                    if value is not None:
+                        meta[key] = value
+                if chunk.page_number is not None:
+                    meta["page_number"] = int(chunk.page_number)
+                if chunk.section:
+                    meta["section"] = chunk.section
+                db.add(
+                    KnowledgeChunk(
+                        user_id=user_id,
+                        source_type=source_type,
+                        source_id=int(source_id),
+                        chunk_index=int(chunk.chunk_index),
+                        text=chunk.text,
+                        content_hash=content_hash,
+                        metadata_json=json.dumps(meta),
+                        embedding=vector,
+                        embedding_model=self.embedding_service.model_name,
+                        indexed_at=indexed_at,
+                    )
+                )
+            db.commit()
+        finally:
+            db.close()
 
         logger.info(
             "RAG %s source_type=%s source_id=%s chunks=%d",
             status,
             source_type,
             source_id,
-            len(ids),
+            len(chunks),
         )
         return {
             "source_type": source_type,
             "source_id": source_id,
             "status": status,
-            "chunks_indexed": len(ids),
+            "chunks_indexed": len(chunks),
         }
 
     def _resolve_resume_pages(self, resume: Resume) -> List[Tuple[Optional[int], str]]:
@@ -229,7 +209,7 @@ class RAGService:
         return [(None, resume.extracted_text or "")]
 
     def index_resume(self, resume: Resume, *, force: bool = False) -> Dict[str, Any]:
-        """Index a single uploaded Resume record into ChromaDB."""
+        """Index a single uploaded Resume record into the knowledge index."""
         text = (resume.extracted_text or "").strip()
         if not text:
             return {
@@ -246,6 +226,7 @@ class RAGService:
         content_hash = compute_content_hash(combined_text)
 
         result = self._index_chunks(
+            user_id=resume.user_id,
             source_type="resume",
             source_id=resume.id,
             chunks=chunks,
@@ -260,13 +241,13 @@ class RAGService:
         return result
 
     def index_all_resumes(self, db: Session, *, force: bool = False) -> Dict[str, Any]:
-        """Index all resumes stored in SQLite."""
+        """Index all resumes in the database."""
         resumes = db.query(Resume).order_by(Resume.id.asc()).all()
         items = [self.index_resume(r, force=force) for r in resumes]
         return self._summarize_batch("resume", items)
 
     def index_memory(self, memory: UserMemory, *, force: bool = False) -> Dict[str, Any]:
-        """Index a single UserMemory record into ChromaDB."""
+        """Index a single UserMemory record into the knowledge index."""
         raw_memory = (memory.memory or "").strip()
         if not raw_memory:
             return {
@@ -280,6 +261,7 @@ class RAGService:
         chunks = chunk_document(formatted)
         content_hash = compute_content_hash(formatted)
         return self._index_chunks(
+            user_id=memory.user_id,
             source_type="memory",
             source_id=memory.id,
             chunks=chunks,
@@ -293,7 +275,7 @@ class RAGService:
         )
 
     def index_all_memories(self, db: Session, *, force: bool = False) -> Dict[str, Any]:
-        """Index all user memories stored in SQLite."""
+        """Index all user memories in the database."""
         memories = db.query(UserMemory).order_by(UserMemory.id.asc()).all()
         items = [self.index_memory(m, force=force) for m in memories]
         return self._summarize_batch("memory", items)
@@ -304,7 +286,7 @@ class RAGService:
         *,
         force: bool = False,
     ) -> Dict[str, Any]:
-        """Index a JobDescription record into ChromaDB."""
+        """Index a JobDescription record into the knowledge index."""
         desc = (job.description or "").strip()
         if not desc:
             return {
@@ -323,6 +305,7 @@ class RAGService:
         chunks = chunk_document(full_text)
         content_hash = compute_content_hash(full_text)
         result = self._index_chunks(
+            user_id=job.user_id,
             source_type="job_description",
             source_id=job.id,
             chunks=chunks,
@@ -344,7 +327,7 @@ class RAGService:
         *,
         force: bool = False,
     ) -> Dict[str, Any]:
-        """Index a manually supplied career learning resource into ChromaDB."""
+        """Index a manually supplied career learning resource into the knowledge index."""
         content = (resource.content or "").strip()
         if not content:
             return {
@@ -363,6 +346,7 @@ class RAGService:
         chunks = chunk_document(full_text)
         content_hash = compute_content_hash(full_text)
         result = self._index_chunks(
+            user_id=resource.user_id,
             source_type="learning_resource",
             source_id=resource.id,
             chunks=chunks,
@@ -394,43 +378,42 @@ class RAGService:
         }
 
     def sync_with_database(self, db: Session) -> Dict[str, int]:
-        """Bring the vector index back in line with SQLite.
+        """Bring the knowledge index back in line with the source rows, for every user.
 
         A save can succeed while indexing fails, and rows can be deleted while
         their chunks stay behind. This removes chunks whose source row is gone
         and indexes rows that have no chunks. Rows already indexed are left alone.
         """
+        allow_all_users(db)
         models = {
             "resume": (Resume, self.index_resume),
             "memory": (UserMemory, self.index_memory),
             "job_description": (JobDescription, self.index_job_description),
             "learning_resource": (LearningResource, self.index_learning_resource),
         }
-        all_records = self.collection.get(include=["metadatas"])
-        indexed: Dict[str, set] = {t: set() for t in models}
-        orphan_ids: List[str] = []
-        db_ids = {
-            source_type: {row_id for (row_id,) in db.query(model.id).all()}
-            for source_type, (model, _) in models.items()
-        }
-
-        for chunk_id, meta in zip(all_records.get("ids") or [], all_records.get("metadatas") or []):
-            if not isinstance(meta, dict):
-                continue
-            s_type, s_id = meta.get("source_type"), meta.get("source_id")
-            if s_type not in models:
-                continue
-            if s_id not in db_ids[s_type]:
-                orphan_ids.append(chunk_id)
-            else:
-                indexed[s_type].add(s_id)
-
-        if orphan_ids:
-            self.collection.delete(ids=orphan_ids)
-
+        orphans_removed = 0
         newly_indexed = 0
         for source_type, (model, index_fn) in models.items():
-            missing = db_ids[source_type] - indexed[source_type]
+            db_ids = {row_id for (row_id,) in db.query(model.id).all()}
+            indexed_ids = {
+                row_id
+                for (row_id,) in db.query(KnowledgeChunk.source_id)
+                .filter(KnowledgeChunk.source_type == source_type)
+                .distinct()
+                .all()
+            }
+            orphan_ids = indexed_ids - db_ids
+            if orphan_ids:
+                orphans_removed += (
+                    db.query(KnowledgeChunk)
+                    .filter(
+                        KnowledgeChunk.source_type == source_type,
+                        KnowledgeChunk.source_id.in_(orphan_ids),
+                    )
+                    .delete(synchronize_session=False)
+                )
+                db.commit()
+            missing = db_ids - indexed_ids
             if not missing:
                 continue
             for record in db.query(model).filter(model.id.in_(missing)).all():
@@ -445,65 +428,47 @@ class RAGService:
                         type(exc).__name__,
                     )
 
-        if orphan_ids or newly_indexed:
+        if orphans_removed or newly_indexed:
             logger.info(
                 "RAG sync removed %d orphan chunk(s) and indexed %d source(s).",
-                len(orphan_ids),
+                orphans_removed,
                 newly_indexed,
             )
-        return {"orphan_chunks_removed": len(orphan_ids), "sources_indexed": newly_indexed}
+        return {"orphan_chunks_removed": orphans_removed, "sources_indexed": newly_indexed}
 
     def get_index_status(self, db: Session) -> Dict[str, Any]:
-        """Return SQLite source counts and persistent vector store indexing status."""
-        stored_resumes = db.query(Resume).count()
-        stored_memories = db.query(UserMemory).count()
-        stored_jobs = db.query(JobDescription).count()
-        stored_resources = db.query(LearningResource).count()
+        """Return the user's source counts and how much of it is indexed.
 
-        all_records = self.collection.get(include=["metadatas"])
-        metadatas = all_records.get("metadatas") or []
+        db must be bound to a user; every count below is that user's only.
+        """
+        counts = dict(
+            db.query(KnowledgeChunk.source_type, func.count(KnowledgeChunk.id))
+            .group_by(KnowledgeChunk.source_type)
+            .all()
+        )
+        docs = dict(
+            db.query(KnowledgeChunk.source_type, func.count(func.distinct(KnowledgeChunk.source_id)))
+            .group_by(KnowledgeChunk.source_type)
+            .all()
+        )
 
-        unique_sources: Dict[str, set] = {t: set() for t in VALID_SOURCE_TYPES}
-        chunk_counts: Dict[str, int] = {t: 0 for t in VALID_SOURCE_TYPES}
-
-        for meta in metadatas:
-            if not isinstance(meta, dict):
-                continue
-            s_type = meta.get("source_type")
-            s_id = meta.get("source_id")
-            if s_type in unique_sources:
-                chunk_counts[s_type] += 1
-                if s_id is not None:
-                    unique_sources[s_type].add(s_id)
+        def block(model, source_type: str) -> Dict[str, int]:
+            return {
+                "stored_in_db": db.query(model).count(),
+                "indexed_documents": int(docs.get(source_type, 0)),
+                "indexed_chunks": int(counts.get(source_type, 0)),
+            }
 
         return {
             "status": "ready",
             "scope": DEFAULT_SCOPE,
-            "vector_db": "chromadb",
-            "collection_name": self.collection_name,
-            "persist_directory": str(self.chroma_path),
+            "vector_db": "postgres" if db.get_bind().dialect.name == "postgresql" else "sqlite",
             "embedding": self.embedding_service.get_model_info(),
-            "total_chunks": len(metadatas),
+            "total_chunks": int(sum(counts.values())),
             "sources": {
-                "resumes": {
-                    "stored_in_db": stored_resumes,
-                    "indexed_documents": len(unique_sources["resume"]),
-                    "indexed_chunks": chunk_counts["resume"],
-                },
-                "memories": {
-                    "stored_in_db": stored_memories,
-                    "indexed_documents": len(unique_sources["memory"]),
-                    "indexed_chunks": chunk_counts["memory"],
-                },
-                "job_descriptions": {
-                    "stored_in_db": stored_jobs,
-                    "indexed_documents": len(unique_sources["job_description"]),
-                    "indexed_chunks": chunk_counts["job_description"],
-                },
-                "learning_resources": {
-                    "stored_in_db": stored_resources,
-                    "indexed_documents": len(unique_sources["learning_resource"]),
-                    "indexed_chunks": chunk_counts["learning_resource"],
-                },
+                "resumes": block(Resume, "resume"),
+                "memories": block(UserMemory, "memory"),
+                "job_descriptions": block(JobDescription, "job_description"),
+                "learning_resources": block(LearningResource, "learning_resource"),
             },
         }

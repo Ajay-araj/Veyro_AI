@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import sys
+import os
 import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
@@ -140,11 +141,11 @@ class TestJobFeeds(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             env_path = Path(tmp) / ".env"
             env_path.write_text("JOOBLE_API_KEY=\n", encoding="utf-8")
-            with patch.object(env_module, "_ENV_PATH", env_path), patch.object(env_module, "_cache", (-1.0, {})):
+            clean_env = {k: v for k, v in os.environ.items() if k != "JOOBLE_API_KEY"}
+            with patch.object(env_module, "_ENV_PATH", env_path), patch.object(env_module, "_cache", (-1.0, {})),                     patch.dict(os.environ, clean_env, clear=True):
                 source = JoobleJobSource()
                 self.assertFalse(source.is_configured())
                 env_path.write_text("JOOBLE_API_KEY=abc\n", encoding="utf-8")
-                import os
                 os.utime(env_path, (1, 2))  # make sure the mtime changes
                 self.assertTrue(source.is_configured())
 

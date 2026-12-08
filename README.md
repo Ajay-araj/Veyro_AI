@@ -6,7 +6,7 @@ descriptions, find skill gaps, plan a learning roadmap and prepare for
 interviews. Job discovery searches Remotive, Arbeitnow and (with keys) Adzuna,
 and gives search links for LinkedIn and Naukri.
 
-- `backend/`: FastAPI, SQLite (`veyro_memory.db`), ChromaDB (`chroma_db/`)
+- `backend/`: FastAPI with SQLite (`veyro_memory.db`) locally or Postgres (Supabase) hosted. Resume search uses Gemini embeddings stored in the same database (pgvector on Postgres).
 - `frontend/`: React + Vite
 
 ## Setup
@@ -30,12 +30,8 @@ Open `backend/.env` and add at least one AI key:
 With only one key the app uses that provider. With both, Gemini answers when
 Groq is down, rate-limited or the Groq model has been retired.
 
-Download the embedding model once (about 80 MB) so indexing also works offline
-later:
-
-```powershell
-venv\Scripts\python -c "from chromadb.utils import embedding_functions as e; e.DefaultEmbeddingFunction()(['warm up'])"
-```
+`GEMINI_API_KEY` is also used for embeddings (resume search), so set it even
+if Groq is your main provider.
 
 Start the API on http://127.0.0.1:8000:
 
@@ -68,8 +64,9 @@ bundled into the browser, so never put a key there.
 | `AI_TIMEOUT_SECONDS` | `30` | Timeout for one AI call |
 | `ADZUNA_APP_ID`, `ADZUNA_APP_KEY`, `ADZUNA_COUNTRY` | off, off, `in` | Adzuna job feed. It's the only feed with Indian listings, so set it if your users are in India. |
 | `RAG_CHUNK_SIZE`, `RAG_CHUNK_OVERLAP` | `600`, `150` | Characters per indexed chunk |
-| `RAG_TOP_K`, `RAG_MIN_RELEVANCE` | `5`, `0.25` | How many chunks a search returns, and the lowest score kept |
-| `CHROMA_DB_PATH` | `backend/chroma_db` | Where the vector index is stored |
+| `DATABASE_URL` | local SQLite | Postgres connection string, e.g. from Supabase. Empty means `backend/veyro_memory.db`. |
+| `EMBEDDING_MODEL` | `gemini-embedding-001` | Gemini model used to embed resume chunks (768 dimensions) |
+| `RAG_TOP_K`, `RAG_MIN_RELEVANCE` | `5`, model's own (`0.6` for Gemini) | How many chunks a search returns, and the lowest score kept |
 | `RAG_SYNC_ON_STARTUP` | `true` | On startup, index rows missing from the index and remove chunks whose row is gone |
 | `RATE_LIMIT_PER_MINUTE` | `20` | AI requests allowed per IP per minute; `0` turns it off |
 | `AGENT_TIME_BUDGET_SECONDS` | `60` | The agent stops and reports after this long |
@@ -77,8 +74,22 @@ bundled into the browser, so never put a key there.
 | `MAX_RESUME_MB`, `MAX_RESUME_PAGES` | `5`, `10` | Upload limits |
 | `JOB_MAX_AGE_DAYS` | `30` | Older job listings are hidden and deleted |
 
-The embedding model is fixed (all-MiniLM-L6-v2). Changing it would mean deleting
-`chroma_db/` and re-indexing everything.
+Changing `EMBEDDING_MODEL` means re-indexing everything (use force, below).
+
+## Moving to Supabase
+
+1. In Supabase, open your project's **Connect** dialog and copy the Postgres
+   connection string (the transaction pooler on port 6543 works).
+2. Put it in `backend/.env` as `DATABASE_URL=...`.
+3. Copy your local data across (it refuses if the target already has data):
+
+```powershell
+venv\Scripts\python scripts\copy_sqlite_to_postgres.py
+```
+
+Starting the backend with `DATABASE_URL` set creates the tables and enables
+pgvector automatically. Every table holding personal data has a `user_id`;
+until sign-in is added, everything belongs to the built-in local user (id 1).
 
 ## Indexing
 

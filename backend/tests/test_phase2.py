@@ -19,6 +19,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 from app.database import Base, get_db  # noqa: E402
 from app.main import create_app  # noqa: E402
+from tests.support import fake_embeddings, user_sessionmaker  # noqa: E402
 from app.models import Resume, UserMemory  # noqa: E402
 from app.routers import chat as chat_router  # noqa: E402
 from app.routers import resume as resume_router  # noqa: E402
@@ -68,13 +69,13 @@ class TestChunkingAndEmbeddings(unittest.TestCase):
         self.assertEqual(h1, h2)
         self.assertNotEqual(h1, h3)
 
-    def test_local_embedding_service_generates_vectors_and_handles_errors(self) -> None:
-        emb = EmbeddingService()
+    def test_embedding_service_generates_vectors_and_handles_errors(self) -> None:
+        emb = fake_embeddings()
         doc_vecs = emb.embed_documents(["Python FastAPI backend", "React frontend"])
         query_vec = emb.embed_query("FastAPI developer")
         self.assertEqual(len(doc_vecs), 2)
         self.assertEqual(len(doc_vecs[0]), len(query_vec))
-        self.assertGreater(len(query_vec), 100)
+        self.assertEqual(len(query_vec), 768)
 
         with self.assertRaises(EmbeddingError):
             emb.embed_query("   ")
@@ -101,9 +102,7 @@ class TestRAGPipelineAndPersistence(unittest.TestCase):
             connect_args={"check_same_thread": False},
         )
         Base.metadata.create_all(bind=self.engine)
-        self.TestingSessionLocal = sessionmaker(
-            autocommit=False, autoflush=False, bind=self.engine
-        )
+        self.TestingSessionLocal = user_sessionmaker(self.engine)
 
         # Seed existing resume & memory records like veyro_memory.db
         db = self.TestingSessionLocal()
@@ -126,7 +125,8 @@ class TestRAGPipelineAndPersistence(unittest.TestCase):
             db.close()
 
         self.rag_service = RAGService(
-            chroma_path=self.chroma_dir,
+            session_factory=self.TestingSessionLocal,
+            embedding_service=fake_embeddings(),
             uploads_dir=self.uploads_dir,
         )
         self.app = create_app(rag_service=self.rag_service)
@@ -284,11 +284,15 @@ class TestRAGPipelineAndPersistence(unittest.TestCase):
             },
         )
 
-        # Simulate backend restart by closing and reopening RAGService on same chroma_dir
+        # Simulate a backend restart: a new RAGService over the same database
         self.rag_service.close()
-        restarted_rag = RAGService(chroma_path=self.chroma_dir, uploads_dir=self.uploads_dir)
+        restarted_rag = RAGService(
+            session_factory=self.TestingSessionLocal,
+            embedding_service=fake_embeddings(),
+            uploads_dir=self.uploads_dir,
+        )
         try:
-            restarted_retrieval = RetrievalService(restarted_rag)
+            restarted_retrieval = RetrievalService(restarted_rag).for_user(1)
             hits = restarted_retrieval.search("Docker Kubernetes vector databases")
             self.assertGreater(len(hits), 0)
             self.assertEqual(hits[0].source_type, "job_description")
@@ -379,7 +383,7 @@ class TestRAGPipelineAndPersistence(unittest.TestCase):
 
         resp = self.client.post(
             "/chat",
-            json={"message": "Which frontend skills are on my resume?"},
+            json={"message": "Which React, TypeScript and JavaScript skills are on my resume?"},
         )
         self.assertEqual(resp.status_code, 200)
         body = resp.json()

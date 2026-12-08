@@ -7,7 +7,7 @@ from typing import List, Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
-from app.database import get_db
+from app.database import get_current_user_id, get_db, session_user_id, user_session
 from app.models import Resume
 from app.schemas import ChatRequest, ChatResponse, SourceReference, format_history
 from app.services.ai_provider import (
@@ -82,9 +82,12 @@ def get_ai_service_from_request(request: Request) -> AIService:
     return request.app.state.ai_service
 
 
-def get_optional_retrieval_service(request: Request) -> Optional[RetrievalService]:
-    """Retrieve RetrievalService if configured on app state."""
-    return getattr(request.app.state, "retrieval_service", None)
+def get_optional_retrieval_service(
+    request: Request, user_id: int = Depends(get_current_user_id)
+) -> Optional[RetrievalService]:
+    """The app's RetrievalService bound to the current user, if configured."""
+    service = getattr(request.app.state, "retrieval_service", None)
+    return service.for_user(user_id) if service is not None else None
 
 
 def get_optional_rag_service(request: Request) -> Optional[RAGService]:
@@ -112,6 +115,7 @@ def _extract_and_save_memories(
     ai_service: AIService,
     rag_service: Optional[RAGService],
     db_bind,
+    user_id: int,
     question: str,
 ) -> None:
     """Background task: extract career facts from a chat message and save them.
@@ -119,7 +123,7 @@ def _extract_and_save_memories(
     Runs after the reply is sent, with its own session, because the request's
     session is closed by then.
     """
-    db = Session(bind=db_bind)
+    db = user_session(user_id, bind=db_bind)
     try:
         for item in extract_memories(ai_service, question):
             saved = save_memory(db, item["category"], item["memory"])
@@ -223,7 +227,7 @@ def chat_with_veyro(
     # that state something about the user, and after the reply is sent.
     if should_retrieve(question) and looks_like_self_statement(question):
         background_tasks.add_task(
-            _extract_and_save_memories, ai_service, rag_service, db.get_bind(), question
+            _extract_and_save_memories, ai_service, rag_service, db.get_bind(), session_user_id(db), question
         )
 
     sources = [

@@ -14,6 +14,7 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from app.database import bind_user  # noqa: E402
 from app.rate_limit import AIRateLimitMiddleware  # noqa: E402
 from app.schemas import ChatTurn, PartialSkillMatch, format_history  # noqa: E402
 from app.services.agent import _looks_like_broken_json  # noqa: E402
@@ -226,7 +227,7 @@ class TestJobSearchSpeedAndResults(unittest.TestCase):
 
         engine = create_engine("sqlite://")
         Base.metadata.create_all(bind=engine)
-        db = sessionmaker(bind=engine)()
+        db = bind_user(sessionmaker(bind=engine)(), 1)
         service = JobDiscoveryService(sources=[SlowSource("a"), SlowSource("b"), SlowSource("c")])
         started = time.monotonic()
         response, *_ = service.search_jobs(db, JobSearchRequest(role="Python", limit=10))

@@ -12,5 +12,5 @@ google-genai==3.6.1
 httpx==0.29.0
 httpx2==2.16.2
 requests==2.34.2
-chromadb==1.5.9
 pymupdf==2.1
+psycopg[binary]==3.3.10

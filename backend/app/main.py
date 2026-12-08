@@ -36,7 +36,7 @@ logger = logging.getLogger("veyro.main")
 
 
 def _sync_rag_index(rag_service: RAGService) -> None:
-    """Repair drift between SQLite and the vector index. Runs off the request path."""
+    """Repair drift between stored documents and the knowledge index. Runs off the request path."""
     db = SessionLocal()
     try:
         rag_service.sync_with_database(db)
@@ -57,7 +57,7 @@ def create_app(rag_service: Optional[RAGService] = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         if sync_on_startup:
-            # In a thread so a slow first embedding-model load doesn't delay startup.
+            # In a thread so re-embedding documents doesn't delay startup.
             threading.Thread(
                 target=_sync_rag_index, args=(resolved_rag_service,), daemon=True
             ).start()
@@ -65,7 +65,7 @@ def create_app(rag_service: Optional[RAGService] = None) -> FastAPI:
 
     application = FastAPI(
         title="VEYRO AI Backend",
-        description="AI Career Navigator API with Groq primary, Gemini fallback, and ChromaDB RAG.",
+        description="AI Career Navigator API with Groq/Gemini, RAG over Postgres (pgvector) or SQLite.",
         version="2.0.0",
         lifespan=lifespan,
     )

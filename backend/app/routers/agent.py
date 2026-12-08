@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
-from app.database import get_db
+from app.database import get_db, get_current_user_id
 from app.services.agent import CareerAgent
 from app.services.agent_schemas import AgentChatRequest, AgentChatResponse
 from app.services.ai_provider import AIService
@@ -24,9 +24,12 @@ def get_ai_service(request: Request) -> AIService:
     return request.app.state.ai_service
 
 
-def get_optional_retrieval_service(request: Request) -> Optional[RetrievalService]:
-    """Retrieve RetrievalService if configured on app state."""
-    return getattr(request.app.state, "retrieval_service", None)
+def get_optional_retrieval_service(
+    request: Request, user_id: int = Depends(get_current_user_id)
+) -> Optional[RetrievalService]:
+    """The app's RetrievalService bound to the current user, if configured."""
+    service = getattr(request.app.state, "retrieval_service", None)
+    return service.for_user(user_id) if service is not None else None
 
 
 def get_optional_job_discovery_service(request: Request) -> Optional[JobDiscoveryService]:

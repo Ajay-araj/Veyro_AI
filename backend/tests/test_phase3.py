@@ -20,6 +20,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 from app.database import Base, get_db  # noqa: E402
 from app.main import create_app  # noqa: E402
+from tests.support import fake_embeddings, user_sessionmaker  # noqa: E402
 from app.models import JobDescription, LearningResource, Resume, UserMemory  # noqa: E402
 from app.services.ai_provider import (  # noqa: E402
     AIResponse,
@@ -44,9 +45,7 @@ class TestPhase3CareerTools(unittest.TestCase):
             connect_args={"check_same_thread": False},
         )
         Base.metadata.create_all(bind=self.engine)
-        self.TestingSessionLocal = sessionmaker(
-            autocommit=False, autoflush=False, bind=self.engine
-        )
+        self.TestingSessionLocal = user_sessionmaker(self.engine)
 
         db = self.TestingSessionLocal()
         try:
@@ -90,10 +89,11 @@ class TestPhase3CareerTools(unittest.TestCase):
             db.close()
 
         self.rag_service = RAGService(
-            chroma_path=self.temp_path / "chroma_db",
+            session_factory=self.TestingSessionLocal,
+            embedding_service=fake_embeddings(),
             uploads_dir=self.temp_path / "uploads",
         )
-        # Index resource and memory into ChromaDB for RAG-assisted tools
+        # Index resource and memory for RAG-assisted tools
         db = self.TestingSessionLocal()
         try:
             self.rag_service.index_learning_resource(self.resource)

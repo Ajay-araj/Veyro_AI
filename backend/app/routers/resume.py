@@ -161,7 +161,7 @@ def delete_resume(
 
     deleted_chunks = 0
     if rag_service is not None:
-        deleted_chunks = rag_service.delete_source("resume", resume_id)
+        deleted_chunks = rag_service.delete_source("resume", resume_id, user_id=record.user_id)
 
     # Only delete the file this row owns. Rows from before stored_filename
     # existed may share a name with a newer upload, so their file is left.

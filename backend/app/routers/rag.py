@@ -6,7 +6,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
-from app.database import get_db
+from app.database import get_current_user_id, get_db
 from app.models import JobDescription, LearningResource
 from app.schemas import (
     JobDescriptionCreate,
@@ -36,9 +36,11 @@ def get_rag_service(request: Request) -> RAGService:
     return request.app.state.rag_service
 
 
-def get_retrieval_service(request: Request) -> RetrievalService:
-    """Retrieve the shared RetrievalService from FastAPI app state."""
-    return request.app.state.retrieval_service
+def get_retrieval_service(
+    request: Request, user_id: int = Depends(get_current_user_id)
+) -> RetrievalService:
+    """The app's RetrievalService bound to the current user."""
+    return request.app.state.retrieval_service.for_user(user_id)
 
 
 @router.post("/index/resumes", response_model=RAGBatchIndexResponse)
@@ -271,6 +273,7 @@ def delete_indexed_source(
     source_type: str,
     source_id: int,
     rag_service: RAGService = Depends(get_rag_service),
+    user_id: int = Depends(get_current_user_id),
 ) -> RAGDeleteResponse:
     """Delete indexed vector chunks for a given source_type and source_id."""
     if source_type not in VALID_SOURCE_TYPES:
@@ -279,7 +282,7 @@ def delete_indexed_source(
             detail=f"Unsupported source_type '{source_type}'. Expected one of: {', '.join(VALID_SOURCE_TYPES)}.",
         )
 
-    deleted_chunks = rag_service.delete_source(source_type, source_id)
+    deleted_chunks = rag_service.delete_source(source_type, source_id, user_id=user_id)
     return RAGDeleteResponse(
         source_type=source_type,
         source_id=source_id,

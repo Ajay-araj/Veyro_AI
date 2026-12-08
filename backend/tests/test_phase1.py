@@ -25,6 +25,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 from app.database import Base, get_db  # noqa: E402
 from app.main import create_app  # noqa: E402
+from tests.support import fake_embeddings, user_sessionmaker  # noqa: E402
 from app.routers import resume as resume_router  # noqa: E402
 from app.services.ai_provider import (  # noqa: E402
     AIResponse,
@@ -502,12 +503,11 @@ class TestAPIEndpointsIsolatedDB(unittest.TestCase):
             connect_args={"check_same_thread": False},
         )
         Base.metadata.create_all(bind=self.engine)
-        self.TestingSessionLocal = sessionmaker(
-            autocommit=False, autoflush=False, bind=self.engine
-        )
+        self.TestingSessionLocal = user_sessionmaker(self.engine)
 
         self.rag_service = RAGService(
-            chroma_path=temp_path / "chroma_db",
+            session_factory=self.TestingSessionLocal,
+            embedding_service=fake_embeddings(),
             uploads_dir=temp_path / "uploads",
         )
         self.app = create_app(rag_service=self.rag_service)

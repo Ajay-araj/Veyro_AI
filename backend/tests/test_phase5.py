@@ -21,6 +21,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 from app.database import Base, get_db  # noqa: E402
 from app.main import create_app  # noqa: E402
+from tests.support import fake_embeddings, user_sessionmaker  # noqa: E402
 from app.models import DiscoveredJob, Resume, UserMemory  # noqa: E402
 from app.services.ai_provider import AIResponse, AIService, AllProvidersFailedError  # noqa: E402
 from app.services.job_discovery import JobDiscoveryService  # noqa: E402
@@ -69,9 +70,7 @@ class TestPhase5JobDiscovery(unittest.TestCase):
             connect_args={"check_same_thread": False},
         )
         Base.metadata.create_all(bind=self.engine)
-        self.TestingSessionLocal = sessionmaker(
-            autocommit=False, autoflush=False, bind=self.engine
-        )
+        self.TestingSessionLocal = user_sessionmaker(self.engine)
 
         db = self.TestingSessionLocal()
         try:
@@ -164,7 +163,8 @@ class TestPhase5JobDiscovery(unittest.TestCase):
         )
 
         self.rag_service = RAGService(
-            chroma_path=self.temp_path / "chroma_db",
+            session_factory=self.TestingSessionLocal,
+            embedding_service=fake_embeddings(),
             uploads_dir=self.temp_path / "uploads",
         )
         self.app = create_app(rag_service=self.rag_service)

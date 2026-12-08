@@ -6,7 +6,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
-from app.database import get_db
+from app.database import get_db, session_user_id
 from app.schemas import MemoryCreate, MemoryDeleteResponse, MemoryResponse
 from app.services.memory_service import delete_memory, get_memories, save_memory
 from app.services.rag_service import RAGService
@@ -69,7 +69,7 @@ def remove_memory(
 
     if rag_service is not None:
         try:
-            rag_service.delete_source("memory", memory_id)
+            rag_service.delete_source("memory", memory_id, user_id=session_user_id(db))
         except Exception as exc:
             logger.warning(
                 "Memory id=%s deleted from SQLite but vector cleanup failed: %s",

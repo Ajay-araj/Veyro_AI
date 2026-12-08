@@ -1,11 +1,39 @@
-"""SQLAlchemy ORM models matching the existing veyro_memory.db schema."""
+"""SQLAlchemy ORM models for Veyro AI (SQLite locally, Postgres/Supabase hosted)."""
 
-from sqlalchemy import Column, ForeignKey, Integer, String, Text
+import json
+
+from sqlalchemy import Column, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy.orm import declared_attr
+from sqlalchemy.types import TypeDecorator, UserDefinedType
 
 from app.database import Base, UTCDateTime
 
 
-class UserMemory(Base):
+class User(Base):
+    """A person using Veyro. Row 1 is the built-in local user."""
+
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True)
+    email = Column(String(320), nullable=True, unique=True)
+    name = Column(String(120), nullable=True)
+    # Identity from the sign-in provider (e.g. the Supabase auth user id).
+    auth_subject = Column(String(255), nullable=True, unique=True)
+    created_at = Column(UTCDateTime(), nullable=False)
+
+
+class OwnedMixin:
+    """Tables holding one user's data. Queries on them are filtered to the
+    session's user automatically (see app.database)."""
+
+    @declared_attr
+    def user_id(cls):
+        return Column(
+            Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+        )
+
+
+class UserMemory(OwnedMixin, Base):
     """Stores persistent user career memories."""
 
     __tablename__ = "user_memories"
@@ -15,7 +43,7 @@ class UserMemory(Base):
     memory = Column(Text, nullable=False)
 
 
-class Resume(Base):
+class Resume(OwnedMixin, Base):
     """Stores uploaded resume metadata and extracted PDF text."""
 
     __tablename__ = "resumes"
@@ -28,7 +56,7 @@ class Resume(Base):
     extracted_text = Column(Text, nullable=False)
 
 
-class JobDescription(Base):
+class JobDescription(OwnedMixin, Base):
     """Stores user-submitted job descriptions for RAG indexing and retrieval."""
 
     __tablename__ = "job_descriptions"
@@ -40,7 +68,7 @@ class JobDescription(Base):
     created_at = Column(UTCDateTime(), nullable=False)
 
 
-class LearningResource(Base):
+class LearningResource(OwnedMixin, Base):
     """Stores manually supplied career documents or learning resources."""
 
     __tablename__ = "learning_resources"
@@ -78,7 +106,7 @@ class DiscoveredJob(Base):
     salary_currency = Column(String(8), nullable=True)
 
 
-class JobApplication(Base):
+class JobApplication(OwnedMixin, Base):
     """A job the user is applying to, with the drafted cover letter and status.
 
     Title, company and URL are copied from the listing, because stored
@@ -86,6 +114,7 @@ class JobApplication(Base):
     """
 
     __tablename__ = "job_applications"
+    __table_args__ = (UniqueConstraint("user_id", "source_url", name="uq_job_applications_user_url"),)
 
     id = Column(Integer, primary_key=True, index=True)
     job_id = Column(Integer, nullable=True, index=True)
@@ -93,7 +122,7 @@ class JobApplication(Base):
     company = Column(String(255), nullable=True)
     location = Column(String(255), nullable=True)
     source = Column(String(100), nullable=True)
-    source_url = Column(String(1000), nullable=False, unique=True)
+    source_url = Column(String(1000), nullable=False)
     status = Column(String(30), nullable=False, default="applied")
     cover_letter = Column(Text, nullable=True)
     notes = Column(Text, nullable=True)
@@ -101,10 +130,11 @@ class JobApplication(Base):
     updated_at = Column(UTCDateTime(), nullable=False)
 
 
-class UserProfile(Base):
-    """The one local user's job-search profile (there is no login)."""
+class UserProfile(OwnedMixin, Base):
+    """A user's job-search profile (one row per user)."""
 
     __tablename__ = "user_profile"
+    __table_args__ = (UniqueConstraint("user_id", name="uq_user_profile_user"),)
 
     id = Column(Integer, primary_key=True)
     name = Column(String(120), nullable=True)
@@ -117,7 +147,7 @@ class UserProfile(Base):
     updated_at = Column(UTCDateTime(), nullable=False)
 
 
-class Conversation(Base):
+class Conversation(OwnedMixin, Base):
     """One chat in the sidebar history."""
 
     __tablename__ = "conversations"
@@ -128,7 +158,7 @@ class Conversation(Base):
     updated_at = Column(UTCDateTime(), nullable=False, index=True)
 
 
-class ConversationMessage(Base):
+class ConversationMessage(OwnedMixin, Base):
     """A message in a conversation. payload_json keeps the job cards and other UI data."""
 
     __tablename__ = "conversation_messages"
@@ -142,3 +172,72 @@ class ConversationMessage(Base):
     content_english = Column(Text, nullable=True)
     payload_json = Column(Text, nullable=True)
     created_at = Column(UTCDateTime(), nullable=False)
+
+
+EMBEDDING_DIMENSIONS = 768
+
+
+class _PgVectorParam(UserDefinedType):
+    """Postgres side of EmbeddingVector.
+
+    String types make SQLAlchemy's psycopg dialect send "%(x)s::VARCHAR", and
+    Postgres won't assign a varchar to a vector column. This type adds no cast,
+    so psycopg sends the text untyped and Postgres parses it as a vector.
+    """
+
+    cache_ok = True
+
+    def get_col_spec(self, **_kw) -> str:
+        return f"vector({EMBEDDING_DIMENSIONS})"
+
+
+class EmbeddingVector(TypeDecorator):
+    """A list of floats stored as "[0.1,0.2,...]".
+
+    That text is both JSON and pgvector's input format, so the same value
+    works in a SQLite TEXT column and in a Postgres vector(768) column.
+    """
+
+    impl = Text
+    cache_ok = True
+
+    def load_dialect_impl(self, dialect):
+        if dialect.name == "postgresql":
+            return dialect.type_descriptor(_PgVectorParam())
+        return dialect.type_descriptor(Text())
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        return "[" + ",".join(repr(float(x)) for x in value) + "]"
+
+    def process_result_value(self, value, dialect):
+        if value is None:
+            return None
+        if isinstance(value, str):
+            return [float(x) for x in json.loads(value)]
+        return [float(x) for x in value]  # pgvector adapter registered
+
+
+class KnowledgeChunk(OwnedMixin, Base):
+    """One embedded chunk of a resume, memory, job description or learning resource.
+
+    Replaces the ChromaDB collection. On Postgres with pgvector the embedding
+    column is vector(768) and similarity search runs in the database.
+    """
+
+    __tablename__ = "knowledge_chunks"
+    __table_args__ = (
+        UniqueConstraint("source_type", "source_id", "chunk_index", name="uq_knowledge_chunk"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    source_type = Column(String(30), nullable=False)
+    source_id = Column(Integer, nullable=False)
+    chunk_index = Column(Integer, nullable=False)
+    text = Column(Text, nullable=False)
+    content_hash = Column(String(64), nullable=False)
+    metadata_json = Column(Text, nullable=False, default="{}")
+    embedding = Column(EmbeddingVector(), nullable=False)
+    embedding_model = Column(String(100), nullable=False)
+    indexed_at = Column(UTCDateTime(), nullable=False)

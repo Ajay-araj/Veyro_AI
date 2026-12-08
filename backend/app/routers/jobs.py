@@ -5,7 +5,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
-from app.database import get_db
+from app.database import get_db, get_current_user_id
 from app.services.ai_provider import AIService
 from app.services.job_discovery import JobDiscoveryService
 from app.services.job_recommender import JobRecommender
@@ -36,9 +36,12 @@ def get_optional_ai_service(request: Request) -> Optional[AIService]:
     return getattr(request.app.state, "ai_service", None)
 
 
-def get_optional_retrieval_service(request: Request) -> Optional[RetrievalService]:
-    """Retrieve RetrievalService if configured on app state."""
-    return getattr(request.app.state, "retrieval_service", None)
+def get_optional_retrieval_service(
+    request: Request, user_id: int = Depends(get_current_user_id)
+) -> Optional[RetrievalService]:
+    """The app's RetrievalService bound to the current user, if configured."""
+    service = getattr(request.app.state, "retrieval_service", None)
+    return service.for_user(user_id) if service is not None else None
 
 
 @router.get("/sources", response_model=List[SourceStatusInfo])

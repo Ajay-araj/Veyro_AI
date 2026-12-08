@@ -20,6 +20,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 from app.database import Base, get_db  # noqa: E402
 from app.main import create_app  # noqa: E402
+from tests.support import fake_embeddings, user_sessionmaker  # noqa: E402
 from app.models import JobDescription, LearningResource, Resume, UserMemory  # noqa: E402
 from app.services.ai_provider import (  # noqa: E402
     AIResponse,
@@ -54,9 +55,7 @@ class TestPhase4CareerAgent(unittest.TestCase):
             connect_args={"check_same_thread": False},
         )
         Base.metadata.create_all(bind=self.engine)
-        self.TestingSessionLocal = sessionmaker(
-            autocommit=False, autoflush=False, bind=self.engine
-        )
+        self.TestingSessionLocal = user_sessionmaker(self.engine)
 
         db = self.TestingSessionLocal()
         try:
@@ -100,7 +99,8 @@ class TestPhase4CareerAgent(unittest.TestCase):
             db.close()
 
         self.rag_service = RAGService(
-            chroma_path=self.temp_path / "chroma_db",
+            session_factory=self.TestingSessionLocal,
+            embedding_service=fake_embeddings(),
             uploads_dir=self.temp_path / "uploads",
         )
         db = self.TestingSessionLocal()
@@ -621,7 +621,7 @@ class TestPhase4CareerAgent(unittest.TestCase):
 
         ok_resp = self.client.post(
             "/agent/chat",
-            json={"message": "Summarize my career focus based on saved memories"},
+            json={"message": "Summarize my career focus as a Python AI Engineer"},
         )
         self.assertEqual(ok_resp.status_code, 200)
         ok_data = ok_resp.json()

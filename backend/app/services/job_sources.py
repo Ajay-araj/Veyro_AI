@@ -845,12 +845,18 @@ class JSearchJobSource(_LiveKeyMixin, JobSourceAdapter):
             params["work_from_home"] = "true"
         if (criteria.experience_level or "").lower() in {"intern", "internship"}:
             params["employment_types"] = "INTERN"
-        headers = {"x-rapidapi-key": self.api_key, "x-rapidapi-host": self.host}
+        if self.api_key.startswith("ak_"):
+            # OpenWeb Ninja issues JSearch keys directly (ak_...); RapidAPI keys go to RapidAPI.
+            url = "https://api.openwebninja.com/jsearch/search"
+            headers = {"x-api-key": self.api_key}
+        else:
+            url = f"https://{self.host}/search"
+            headers = {"x-rapidapi-key": self.api_key, "x-rapidapi-host": self.host}
         requester = self._session if self._session is not None else requests
         try:
-            resp = requester.get(f"https://{self.host}/search", params=params, headers=headers, timeout=self.timeout)
+            resp = requester.get(url, params=params, headers=headers, timeout=self.timeout)
             if resp.status_code in (401, 403):
-                return [], _status(self, "unavailable", "JSearch rejected the API key (check JSEARCH_API_KEY and your RapidAPI subscription).")
+                return [], _status(self, "unavailable", "JSearch rejected the API key (check JSEARCH_API_KEY and your JSearch subscription).")
             if resp.status_code == 429:
                 return [], _status(self, "unavailable", "JSearch monthly request limit reached.")
             if resp.status_code >= 400:
@@ -989,6 +995,12 @@ class JoobleJobSource(_LiveKeyMixin, JobSourceAdapter):
             if resp.status_code >= 400:
                 return [], _status(self, "unavailable", f"Jooble returned HTTP {resp.status_code}.")
             raw_jobs = resp.json().get("jobs") or []
+            if not raw_jobs and body["location"].lower() != "india":
+                # Jooble often has nothing filed under a city name; widen to the country.
+                body["location"] = "India"
+                resp = requester.post(f"https://jooble.org/api/{self.api_key}", json=body, timeout=self.timeout)
+                if resp.status_code < 400:
+                    raw_jobs = resp.json().get("jobs") or []
         except (requests.RequestException, ValueError) as exc:
             logger.warning("Jooble request failed: %s", type(exc).__name__)
             return [], _status(self, "unavailable", f"Jooble unavailable ({type(exc).__name__}).")
