@@ -20,7 +20,7 @@ import Sidebar from "./components/Sidebar";
  * Veyro is one chat with a history sidebar. Job search, scoring and the apply
  * kit all happen in the chat; Settings holds the profile, resumes and keys.
  */
-export default function App() {
+export default function App({ user = null }) {
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth >= 1024 : true
   );
@@ -146,6 +146,7 @@ export default function App() {
           closeSidebarOnMobile();
         }}
         profile={profile}
+        user={user}
       />
 
       <main className="flex min-w-0 flex-1 flex-col">

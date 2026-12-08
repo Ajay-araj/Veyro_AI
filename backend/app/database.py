@@ -6,7 +6,7 @@ from pathlib import Path
 import shutil
 from typing import Generator, Optional
 
-from fastapi import Depends
+from fastapi import Depends, Request
 from sqlalchemy import DateTime, create_engine, event, inspect
 from sqlalchemy.orm import Session, declarative_base, sessionmaker, with_loader_criteria
 from sqlalchemy.types import TypeDecorator
@@ -227,9 +227,15 @@ def _stamp_owner(session: Session, _context, _instances) -> None:
             raise UserScopeError("Cannot save a row owned by another user.")
 
 
-def get_current_user_id() -> int:
-    """The signed-in user. Until sign-in is added (step 2) it is the local user."""
-    return LOCAL_USER_ID
+def get_current_user_id(request: Request) -> int:
+    """The signed-in user (see app.auth), or the local user when sign-in is off.
+
+    FastAPI caches this per request, so the token is checked once even when
+    several dependencies need the user.
+    """
+    from app.auth import resolve_user_id
+
+    return resolve_user_id(request)
 
 
 def get_db(user_id: int = Depends(get_current_user_id)) -> Generator[Session, None, None]:

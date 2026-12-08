@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Check, ClipboardList, MessageSquare, Pencil, Plus, Settings, Sparkles, Trash2, X } from "lucide-react";
+import { Check, ClipboardList, LogOut, MessageSquare, Pencil, Plus, Settings, Sparkles, Trash2, X } from "lucide-react";
+import { signOut } from "../auth/supabase";
 
 function groupLabel(dateText) {
   const date = new Date(dateText);
@@ -24,6 +25,7 @@ export default function Sidebar({
   onOpenApplications,
   onOpenSettings,
   profile,
+  user = null,
 }) {
   const [editingId, setEditingId] = useState(null);
   const [draftTitle, setDraftTitle] = useState("");
@@ -36,7 +38,7 @@ export default function Sidebar({
     else groups.push({ label, items: [conv] });
   }
 
-  const name = profile?.name || "You";
+  const name = profile?.name || user?.user_metadata?.full_name || "You";
   const initials = name
     .split(" ")
     .map((p) => p[0])
@@ -157,22 +159,35 @@ export default function Sidebar({
           ))}
         </nav>
 
-        <button
-          type="button"
-          onClick={onOpenSettings}
-          className="flex items-center gap-3 border-t border-white/10 px-4 py-3 text-left hover:bg-white/5"
-        >
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-600/30 text-xs font-semibold text-blue-200">
-            {initials || "Y"}
-          </div>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm text-white">{name}</p>
-            <p className="truncate text-[11px] text-gray-500">
-              {profile?.target_role || "Set your target role"}
-            </p>
-          </div>
-          <Settings size={16} className="shrink-0 text-gray-400" />
-        </button>
+        <div className="flex items-center border-t border-white/10">
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-left hover:bg-white/5"
+          >
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-600/30 text-xs font-semibold text-blue-200">
+              {initials || "Y"}
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm text-white">{name}</p>
+              <p className="truncate text-[11px] text-gray-500">
+                {user?.email || profile?.target_role || "Set your target role"}
+              </p>
+            </div>
+            <Settings size={16} className="shrink-0 text-gray-400" />
+          </button>
+          {user && (
+            <button
+              type="button"
+              onClick={() => signOut()}
+              className="mr-2 rounded-lg p-2 text-gray-400 hover:bg-white/10 hover:text-white"
+              aria-label="Sign out"
+              title="Sign out"
+            >
+              <LogOut size={16} />
+            </button>
+          )}
+        </div>
       </aside>
     </>
   );

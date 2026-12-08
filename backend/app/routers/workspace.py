@@ -5,7 +5,9 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
-from app.database import get_db
+from app import auth
+from app.database import get_db, session_user_id
+from app.models import User
 from app.services import sarvam
 from app.services.job_discovery import JobDiscoveryService
 from app.services.workspace import (
@@ -22,6 +24,18 @@ from app.services.workspace import (
 )
 
 router = APIRouter(tags=["workspace"])
+
+
+@router.get("/me")
+def read_me(db: Session = Depends(get_db)) -> dict:
+    """The signed-in user, and whether sign-in is on."""
+    user = db.get(User, session_user_id(db))
+    return {
+        "id": user.id if user else None,
+        "email": user.email if user else None,
+        "name": user.name if user else None,
+        "auth_enabled": auth.auth_enabled(),
+    }
 
 
 @router.get("/profile", response_model=ProfileData)

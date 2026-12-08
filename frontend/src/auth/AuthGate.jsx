@@ -1,0 +1,78 @@
+import { useEffect, useState } from "react";
+import { Loader2 } from "lucide-react";
+import { authEnabled, signInWithGoogle, supabase } from "./supabase";
+
+/**
+ * Shows the sign-in screen until there is a Supabase session, then renders
+ * children(user). With sign-in off (no Supabase settings), renders
+ * children(null) straight away.
+ */
+export default function AuthGate({ children }) {
+  const [session, setSession] = useState(undefined); // undefined = still checking
+  const [error, setError] = useState("");
+  const [redirecting, setRedirecting] = useState(false);
+
+  useEffect(() => {
+    if (!authEnabled) return undefined;
+    supabase.auth.getSession().then(({ data }) => setSession(data.session ?? null));
+    const { data } = supabase.auth.onAuthStateChange((_event, next) => setSession(next ?? null));
+    return () => data.subscription.unsubscribe();
+  }, []);
+
+  if (!authEnabled) return children(null);
+
+  if (session === undefined) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-[#080b14] text-gray-400">
+        <Loader2 className="animate-spin" size={22} />
+      </div>
+    );
+  }
+
+  if (session) return children(session.user);
+
+  async function handleGoogle() {
+    setError("");
+    setRedirecting(true);
+    const { error: signInError } = await signInWithGoogle();
+    if (signInError) {
+      setError(signInError.message || "Couldn't start Google sign-in.");
+      setRedirecting(false);
+    }
+  }
+
+  return (
+    <div className="flex h-screen items-center justify-center bg-[#080b14] px-6 text-white">
+      <div className="w-full max-w-sm rounded-2xl border border-white/10 bg-white/[0.03] p-8 text-center">
+        <h1 className="text-2xl font-semibold">Veyro AI</h1>
+        <p className="mt-2 text-sm text-gray-400">
+          Finds jobs that fit your resume and prepares each application.
+        </p>
+        <button
+          type="button"
+          onClick={handleGoogle}
+          disabled={redirecting}
+          className="mt-8 flex w-full items-center justify-center gap-3 rounded-lg bg-white px-4 py-2.5 text-sm font-medium text-gray-900 hover:bg-gray-100 disabled:opacity-60"
+        >
+          {redirecting ? <Loader2 className="animate-spin" size={18} /> : <GoogleMark />}
+          Continue with Google
+        </button>
+        {error && <p className="mt-4 text-sm text-red-400">{error}</p>}
+        <p className="mt-6 text-xs text-gray-500">
+          Your resumes, chats and applications are private to your account.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function GoogleMark() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
+      <path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.7 13.3l7.9 6.1C12.5 13.6 17.8 9.5 24 9.5z" />
+      <path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.1 5.3-4.6 7l7.1 5.5c4.2-3.9 7.2-9.6 7.2-17z" />
+      <path fill="#FBBC05" d="M10.6 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.1C1 16.6 0 20.2 0 24s1 7.4 2.7 10.7l7.9-6.1z" />
+      <path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.1-5.5c-2 1.4-4.6 2.2-8.8 2.2-6.2 0-11.5-4.1-13.4-9.9l-7.9 6.1C6.6 42.6 14.6 48 24 48z" />
+    </svg>
+  );
+}

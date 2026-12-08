@@ -1,4 +1,5 @@
 import axios from "axios";
+import { getAccessToken, signOut } from "../auth/supabase";
 
 const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
@@ -7,6 +8,22 @@ export const apiClient = axios.create({
   baseURL: API_BASE_URL,
   timeout: 60000,
 });
+
+// Send the signed-in user's token with every request.
+apiClient.interceptors.request.use(async (config) => {
+  const token = await getAccessToken();
+  if (token) config.headers.Authorization = `Bearer ${token}`;
+  return config;
+});
+
+// A 401 means the session is gone (expired or revoked): back to the sign-in screen.
+apiClient.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (error?.response?.status === 401) signOut();
+    return Promise.reject(error);
+  }
+);
 
 export function extractApiError(error, fallback = "Request failed. Please try again.") {
   if (error?.response?.data) {

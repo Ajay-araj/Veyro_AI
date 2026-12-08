@@ -8,10 +8,10 @@ import threading
 from typing import Optional
 
 from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.database import SessionLocal, run_migrations
+from app.database import SessionLocal, get_current_user_id, run_migrations
 from app.rate_limit import AIRateLimitMiddleware
 from app.routers import agent, applications, chat, jobs, memory, rag, resume, tools, voice, workspace
 from app.services.agent import CareerAgent
@@ -91,16 +91,12 @@ def create_app(rag_service: Optional[RAGService] = None) -> FastAPI:
     application.state.job_discovery_service = JobDiscoveryService()
     application.state.career_agent = CareerAgent()
 
-    application.include_router(chat.router)
-    application.include_router(memory.router)
-    application.include_router(resume.router)
-    application.include_router(rag.router)
-    application.include_router(tools.router)
-    application.include_router(agent.router)
-    application.include_router(jobs.router)
-    application.include_router(applications.router)
-    application.include_router(voice.router)
-    application.include_router(workspace.router)
+    # Every route needs a signed-in user (when sign-in is on); /health stays open.
+    signed_in = [Depends(get_current_user_id)]
+    for router_module in (
+        chat, memory, resume, rag, tools, agent, jobs, applications, voice, workspace
+    ):
+        application.include_router(router_module.router, dependencies=signed_in)
 
     @application.get("/health")
     def health_check() -> dict:
