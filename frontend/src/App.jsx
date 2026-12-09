@@ -147,7 +147,7 @@ export default function App({ user = null }) {
   }
 
   return (
-    <div className="flex h-screen overflow-hidden bg-[#080b14] text-white">
+    <div className="flex h-screen overflow-hidden bg-paper text-ink">
       <Sidebar
         open={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
@@ -183,22 +183,25 @@ export default function App({ user = null }) {
       />
 
       <main className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-12 shrink-0 items-center gap-3 px-3">
-          <button
-            type="button"
-            onClick={() => setSidebarOpen((v) => !v)}
-            className="rounded-lg p-2 text-gray-400 hover:bg-white/10"
-            aria-label="Toggle chat history"
-          >
-            <Menu size={19} />
-          </button>
-          <span className="truncate text-sm text-gray-300">
+        <header className="flex h-11 shrink-0 items-center gap-2 border-b border-hairline px-4">
+          {!sidebarOpen && (
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(true)}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-control text-ink-secondary hover:bg-surface-subtle hover:text-ink"
+              aria-label="Show sidebar"
+              title="Show sidebar"
+            >
+              <Menu size={16} strokeWidth={1.5} />
+            </button>
+          )}
+          <span className="truncate text-small font-medium">
             {conversations.find((c) => c.id === conversationId)?.title || "New chat"}
           </span>
         </header>
 
         {(aiWarning || loadError) && (
-          <div className="mx-4 mb-2 rounded-lg border border-yellow-500/20 bg-yellow-500/10 px-3 py-2 text-center text-xs text-yellow-300">
+          <div className="border-b border-hairline bg-waiting-surface px-4 py-2 text-small text-on-waiting">
             {loadError || aiWarning}
           </div>
         )}

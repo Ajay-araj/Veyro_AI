@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { Loader2, X } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { clearDemoData, extractApiError, getDemoJobs, seedDemoApplications } from "../api/veyroApi";
 import { JobCard, SourceDot } from "./JobCard";
+import Sheet from "./Sheet";
 
 /**
- * Demo jobs for presenting Veyro, kept apart from real ones (yellow dot).
+ * Demo jobs for presenting Veyro, kept apart from real ones (amber dot).
  * Apply to one by email and the "company" replies in about 30 seconds.
  */
 export default function DemoJobsDrawer({ resumeId, onClose, onOpenApplications }) {
@@ -12,6 +13,7 @@ export default function DemoJobsDrawer({ resumeId, onClose, onOpenApplications }
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
+  const [confirmClear, setConfirmClear] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -27,17 +29,18 @@ export default function DemoJobsDrawer({ resumeId, onClose, onOpenApplications }
   async function run(kind) {
     setBusy(kind);
     setMessage("");
+    setConfirmClear(false);
     try {
       if (kind === "seed") {
         const res = await seedDemoApplications();
         setMessage(
           res.added
-            ? `Added ${res.added} sample applications (accepted, rejected, interview, waiting for a reply).`
+            ? `Added ${res.added} sample applications: accepted, rejected, interview, and one waiting for a reply.`
             : "The sample applications are already there."
         );
       } else {
         const res = await clearDemoData();
-        setMessage(`Removed ${res.removed} demo application(s). Real applications were not touched.`);
+        setMessage(`Removed ${res.removed} demo applications. Real applications were not touched.`);
       }
     } catch (err) {
       setMessage(extractApiError(err, "That didn't work. Try again."));
@@ -47,63 +50,67 @@ export default function DemoJobsDrawer({ resumeId, onClose, onOpenApplications }
   }
 
   return (
-    <>
-      <div onClick={onClose} className="fixed inset-0 z-30 bg-black/60" />
-      <aside className="fixed inset-y-0 right-0 z-40 flex w-full max-w-xl flex-col border-l border-white/10 bg-[#0d111d]">
-        <div className="flex items-center justify-between border-b border-white/10 p-4">
-          <div>
-            <h2 className="flex items-center gap-2 text-base font-semibold">
-              <SourceDot demo /> Demo jobs
-            </h2>
-            <p className="mt-0.5 text-xs text-gray-400">
-              Sample jobs for showing the app. Yellow dot = demo, green dot = real job.
-            </p>
+    <Sheet
+      title="Demo jobs"
+      titleAdornment={<SourceDot demo />}
+      subtitle="Sample jobs for presenting the app. Amber dot = demo, green dot = real job."
+      onClose={onClose}
+      width="sm:max-w-[560px]"
+      toolbar={
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => run("seed")}
+              disabled={Boolean(busy)}
+              className="inline-flex items-center gap-1.5 rounded-control border border-waiting bg-waiting-surface px-3 py-1.5 text-small font-medium text-on-waiting hover:bg-[#f6ecd6] disabled:opacity-50"
+            >
+              {busy === "seed" && <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />}
+              Load sample applications
+            </button>
+            <button
+              type="button"
+              onClick={onOpenApplications}
+              className="rounded-control border border-hairline bg-surface px-3 py-1.5 text-small font-medium hover:bg-surface-subtle"
+            >
+              Open Applications
+            </button>
+            {confirmClear ? (
+              <span className="ml-auto flex items-center gap-2 text-small">
+                <span className="text-ink-secondary">Clear all demo data?</span>
+                <button
+                  type="button"
+                  onClick={() => run("clear")}
+                  disabled={Boolean(busy)}
+                  className="rounded-control bg-rejected px-2 py-1 text-label font-medium text-white"
+                >
+                  Clear
+                </button>
+                <button type="button" onClick={() => setConfirmClear(false)} className="text-label text-ink-secondary hover:text-ink">
+                  Cancel
+                </button>
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmClear(true)}
+                disabled={Boolean(busy)}
+                className="ml-auto rounded-control px-2 py-1.5 text-small font-medium text-ink-secondary hover:text-rejected"
+              >
+                Clear demo data
+              </button>
+            )}
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-gray-400 hover:bg-white/10"
-            aria-label="Close demo jobs"
-          >
-            <X size={18} />
-          </button>
+          {message && <p className="text-small text-ink-secondary">{message}</p>}
         </div>
-
-        <div className="flex flex-wrap items-center gap-2 border-b border-white/10 px-4 py-3">
-          <button
-            type="button"
-            onClick={() => run("seed")}
-            disabled={Boolean(busy)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-yellow-500/90 px-3 py-1.5 text-xs font-medium text-black hover:bg-yellow-400 disabled:opacity-60"
-          >
-            {busy === "seed" && <Loader2 size={12} className="animate-spin" />}
-            Load sample applications
-          </button>
-          <button
-            type="button"
-            onClick={onOpenApplications}
-            className="rounded-lg border border-white/10 px-3 py-1.5 text-xs text-gray-200 hover:bg-white/5"
-          >
-            Open Applications
-          </button>
-          <button
-            type="button"
-            onClick={() => run("clear")}
-            disabled={Boolean(busy)}
-            className="ml-auto rounded-lg px-3 py-1.5 text-xs text-gray-400 hover:bg-white/5 hover:text-red-300"
-          >
-            Clear demo data
-          </button>
-          {message && <p className="w-full text-xs text-gray-300">{message}</p>}
-        </div>
-
-        <div className="flex-1 space-y-3 overflow-y-auto p-4">
-          {loading && <p className="text-sm text-gray-400">Loading...</p>}
-          {jobs.map((job) => (
-            <JobCard key={job.id} rec={{ job, fit_score: null, match_score: 0 }} resumeId={resumeId} />
-          ))}
-        </div>
-      </aside>
-    </>
+      }
+    >
+      <div className="flex flex-col gap-3 p-5">
+        {loading && <p className="text-small text-ink-secondary">Loading…</p>}
+        {jobs.map((job) => (
+          <JobCard key={job.id} rec={{ job, fit_score: null, match_score: 0 }} resumeId={resumeId} />
+        ))}
+      </div>
+    </Sheet>
   );
 }

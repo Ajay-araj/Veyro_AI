@@ -3,6 +3,8 @@ import { CalendarClock, MapPin, Send, UserRound, Video } from "lucide-react";
 import { extractApiError, recordSentMessage } from "../api/veyroApi";
 import { gmailComposeUrl } from "../mail/gmail";
 
+const ICON = { size: 16, strokeWidth: 1.5 };
+
 function formatInterviewTime(iso) {
   if (!iso) return "";
   return new Date(iso).toLocaleString("en-IN", {
@@ -21,19 +23,23 @@ export function InterviewDetails({ app }) {
   if (!app?.interview_at) return null;
   const online = app.interview_mode === "online";
   return (
-    <div className="mt-2 space-y-1 rounded-lg border border-green-500/30 bg-green-500/10 p-2.5 text-xs text-green-100">
-      <p className="font-semibold text-green-300">Interview arranged</p>
-      <p className="flex gap-1.5">
-        <CalendarClock size={13} className="mt-0.5 shrink-0" /> {formatInterviewTime(app.interview_at)} IST
+    <div className="flex flex-col gap-1.5 rounded-control border border-hairline bg-accepted-surface p-3 text-small text-on-accepted">
+      <p className="font-semibold">Interview arranged</p>
+      <p className="flex gap-2">
+        <CalendarClock {...ICON} className="mt-0.5 shrink-0" />
+        <span className="font-mono">{formatInterviewTime(app.interview_at)} IST</span>
       </p>
-      <p className="flex gap-1.5">
-        {online ? <Video size={13} className="mt-0.5 shrink-0" /> : <MapPin size={13} className="mt-0.5 shrink-0" />}
+      <p className="flex gap-2">
+        {online ? <Video {...ICON} className="mt-0.5 shrink-0" /> : <MapPin {...ICON} className="mt-0.5 shrink-0" />}
         {app.interview_place}
       </p>
       {app.interviewer_name && (
-        <p className="flex gap-1.5">
-          <UserRound size={13} className="mt-0.5 shrink-0" /> {app.interviewer_name}
-          {app.interviewer_email ? ` · ${app.interviewer_email}` : ""}
+        <p className="flex gap-2">
+          <UserRound {...ICON} className="mt-0.5 shrink-0" />
+          <span>
+            {app.interviewer_name}
+            {app.interviewer_email && <span className="font-mono"> · {app.interviewer_email}</span>}
+          </span>
         </p>
       )}
     </div>
@@ -81,38 +87,50 @@ export function EmailInterviewer({ app, onSent }) {
 
   if (!open) {
     return (
-      <div className="mt-2">
+      <div className="flex flex-col gap-1">
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-500"
+          className="inline-flex w-fit items-center gap-1.5 rounded-control border border-primary bg-primary px-3 py-1.5 text-small font-medium text-white hover:bg-primary-hover"
         >
-          <Send size={12} /> Email the interviewer
+          <Send {...ICON} /> Email the interviewer
         </button>
-        {done && <p className="mt-1 text-xs text-green-300">Opened in Gmail. A copy is in Messages.</p>}
+        {done && <p className="text-small text-on-accepted">Opened in Gmail. A copy is in Messages.</p>}
       </div>
     );
   }
   const field =
-    "w-full rounded-lg border border-white/10 bg-[#080b14] px-2 py-1.5 text-xs text-gray-100 outline-none focus:border-blue-500";
+    "w-full rounded-control border border-hairline bg-surface px-2 py-1.5 text-small outline-none focus:border-primary";
   return (
-    <div className="mt-2 space-y-1.5 rounded-lg border border-white/10 p-2">
-      <p className="text-[11px] text-gray-400">To: {app.interviewer_email}</p>
-      <input value={subject} onChange={(e) => setSubject(e.target.value)} className={field} />
-      <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={7} className={field} />
+    <div className="flex flex-col gap-2 rounded-control border border-hairline bg-surface p-3">
+      <p className="text-label text-ink-secondary">
+        To <span className="font-mono text-ink">{app.interviewer_email}</span>
+      </p>
+      <label className="flex flex-col gap-1">
+        <span className="text-label font-medium text-ink-secondary">Subject</span>
+        <input value={subject} onChange={(e) => setSubject(e.target.value)} className={field} />
+      </label>
+      <label className="flex flex-col gap-1">
+        <span className="text-label font-medium text-ink-secondary">Message</span>
+        <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={7} className={field} />
+      </label>
       <div className="flex gap-2">
         <button
           type="button"
           onClick={send}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-500"
+          className="inline-flex items-center gap-1.5 rounded-control border border-primary bg-primary px-3 py-1.5 text-small font-medium text-white hover:bg-primary-hover"
         >
-          <Send size={12} /> Open in Gmail
+          <Send {...ICON} /> Open in Gmail
         </button>
-        <button type="button" onClick={() => setOpen(false)} className="text-xs text-gray-400 hover:text-gray-200">
+        <button
+          type="button"
+          onClick={() => setOpen(false)}
+          className="rounded-control px-2 py-1.5 text-small font-medium text-ink-secondary hover:text-ink"
+        >
           Cancel
         </button>
       </div>
-      {error && <p className="text-xs text-red-300">{error}</p>}
+      {error && <p className="text-small text-rejected">{error}</p>}
     </div>
   );
 }

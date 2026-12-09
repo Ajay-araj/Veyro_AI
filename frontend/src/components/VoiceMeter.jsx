@@ -33,7 +33,7 @@ export default function VoiceMeter({ levelsRef }) {
           const v = levels[levels.length - BARS + i] ?? 0;
           // Perceptual scale so quiet speech still shows.
           const barH = Math.max(2, Math.min(1, Math.pow(v * 9, 0.6)) * h);
-          ctx.fillStyle = v > SPEECH ? "#4ade80" : "rgba(148, 163, 184, 0.45)";
+          ctx.fillStyle = v > SPEECH ? "#2E7D4F" : "#D6D1C4";
           ctx.fillRect(i * (barW + gap), (h - barH) / 2, barW, barH);
         }
       }

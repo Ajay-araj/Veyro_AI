@@ -1,17 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import {
-  ArrowUp,
-  BriefcaseBusiness,
-  ClipboardList,
-  FileText,
-  GraduationCap,
-  Loader2,
-  Mic,
-  Paperclip,
-  Sparkles,
-  Square,
-  X,
-} from "lucide-react";
+import { ArrowRight, ArrowUp, FileText, Loader2, Mic, Paperclip, Square, X } from "lucide-react";
 import {
   extractApiError,
   getVoiceLanguages,
@@ -28,27 +16,11 @@ const MAX_RECORDING_MS = 180000; // the backend also caps one dictation at 3 min
 const JOB_WORDS = /\b(jobs?|roles?|openings?|vacanc|intern|hiring|positions?|apply)\b/i;
 
 const SUGGESTIONS = [
-  {
-    icon: BriefcaseBusiness,
-    title: "Find jobs for me",
-    prompt: "Find jobs that match my resume and are worth applying to.",
-  },
-  {
-    icon: Sparkles,
-    title: "Python developer jobs in Bangalore",
-    prompt: "Find Python developer jobs in Bangalore matching my resume.",
-  },
-  {
-    icon: GraduationCap,
-    title: "Internships",
-    prompt: "Find internships that fit my resume.",
-  },
-  {
-    icon: ClipboardList,
-    title: "My applications",
-    prompt: "Show my job applications and their status.",
-  },
-];
+  "Find jobs that match my resume",
+  "Python developer jobs in Bengaluru",
+  "Customer support jobs using my Tamil and Malayalam",
+  "Show my applications",
+]
 
 export default function AgentChatPanel({
   conversationId,
@@ -324,204 +296,208 @@ export default function AgentChatPanel({
     }
   }
 
+  const resumeName = resumes.find((r) => String(r.id) === String(resumeId))?.filename;
+  const placeholder = recording
+    ? "Listening. Speak in any language, then press stop."
+    : transcribing
+      ? "Finishing the last words..."
+      : "Ask in any language, type or press the mic";
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <section className="flex-1 overflow-y-auto px-4 py-6">
-        {messages.length === 0 ? (
-          <div className="mx-auto flex h-full max-w-2xl flex-col justify-center">
-            <h2 className="text-center text-3xl font-semibold tracking-tight md:text-4xl">
-              {profile?.name ? `Hi ${profile.name.split(" ")[0]}, l` : "L"}et's find your next job.
-            </h2>
-            <p className="mx-auto mt-3 max-w-lg text-center text-sm leading-6 text-gray-400">
-              Veyro scans job sites, scores every job out of 5 against your resume, skips the
-              ones not worth your time, and prepares your application for the rest.
-            </p>
-            {!hasResume && (
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="mx-auto mt-6 inline-flex items-center gap-2 rounded-xl border border-blue-500/40 bg-blue-500/10 px-4 py-2 text-sm text-blue-200 hover:bg-blue-500/20"
-              >
-                <FileText size={16} />
-                Start by attaching your resume (PDF)
-              </button>
-            )}
-            <div className="mt-8 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              {SUGGESTIONS.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <button
-                    key={item.title}
-                    type="button"
-                    onClick={() => handleSend(item.prompt)}
-                    className="flex items-center gap-3 rounded-xl border border-white/10 bg-[#0f1523] px-4 py-3 text-left text-sm text-gray-200 transition hover:border-blue-500/50"
-                  >
-                    <Icon size={18} className="shrink-0 text-blue-400" />
-                    {item.title}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        ) : (
-          <div className="mx-auto max-w-3xl space-y-6 pb-4">
-            {messages.map((message, index) =>
-              message.role === "user" ? (
-                <div key={index} className="flex flex-col items-end gap-1.5">
-                  {message.attachment && (
-                    <div className="inline-flex max-w-[80%] items-center gap-2 rounded-xl border border-white/10 bg-[#111827] px-3 py-2 text-xs text-gray-200">
-                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-red-500/15 text-red-300">
-                        <FileText size={15} />
-                      </span>
-                      <span className="min-w-0">
-                        <span className="block truncate font-medium">{message.attachment}</span>
-                        <span className="text-[11px] text-gray-400">PDF · saved as your resume</span>
-                      </span>
-                    </div>
-                  )}
-                  <div className="max-w-[80%] whitespace-pre-wrap rounded-2xl bg-blue-600 px-4 py-2.5 text-sm text-white">
-                    {message.content}
-                  </div>
-                </div>
-              ) : (
-                <div key={index} className="flex gap-3">
-                  <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-blue-600/20 text-blue-400">
-                    <Sparkles size={15} />
-                  </div>
-                  <div className={`min-w-0 flex-1 ${message.success === false ? "text-red-200" : ""}`}>
-                    <Markdown>{message.content}</Markdown>
-                    {message.translationError && (
-                      <p className="mt-1 text-xs text-yellow-300">
-                        Shown in English because translation failed.
-                      </p>
-                    )}
-                    {message.jobResults && (
-                      <JobResults
-                        results={message.jobResults}
-                        resumeId={message.resumeIdUsed || resumeId}
-                      />
-                    )}
-                  </div>
-                </div>
-              )
-            )}
-
-            {loading && (
-              <div className="flex items-center gap-3 text-sm text-gray-400">
-                <Loader2 size={16} className="animate-spin text-blue-400" />
-                {loadingText}
+      <section className="flex-1 overflow-y-auto">
+        <div className="w-full max-w-[760px] px-6 py-8">
+          {messages.length === 0 ? (
+            <div className="flex flex-col gap-6 pt-6">
+              <div className="flex flex-col gap-1">
+                <h1 className="font-display text-display">What are you looking for?</h1>
+                <p className="text-ink-secondary">
+                  Ask in English, Hindi, Tamil, Malayalam or any Indian language. Veyro searches live job
+                  sites and scores each job against your resume.
+                </p>
               </div>
-            )}
-            <div ref={bottomRef} />
-          </div>
-        )}
-      </section>
-
-      <div className="px-4 pb-4">
-        <div className="mx-auto max-w-3xl">
-          {notice && (
-            <div className="mb-2 flex items-start justify-between gap-3 rounded-xl border border-yellow-500/30 bg-yellow-500/10 px-3 py-2 text-xs text-yellow-200">
-              <span>
-                {notice}
-                {notice.includes("Settings") && (
-                  <button type="button" onClick={onOpenSettings} className="ml-2 underline">
-                    Open Settings
+              <div className="flex flex-col border-t border-hairline">
+                {SUGGESTIONS.map((text) => (
+                  <button
+                    key={text}
+                    type="button"
+                    onClick={() => handleSend(text)}
+                    className="flex w-full items-center justify-between gap-4 border-b border-hairline px-2 py-4 text-left transition-colors duration-150 hover:bg-surface-subtle"
+                  >
+                    <span>{text}</span>
+                    <ArrowRight size={16} strokeWidth={1.5} className="shrink-0 text-ink-secondary" />
+                  </button>
+                ))}
+              </div>
+              <p className="flex flex-wrap items-center gap-1 px-2 font-mono text-label text-ink-secondary">
+                {hasResume ? (
+                  <>
+                    <span>Resume: {resumeName || "saved"}</span>
+                    <span>·</span>
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="font-sans font-medium text-primary hover:underline"
+                    >
+                      Change
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="font-sans font-medium text-primary hover:underline"
+                  >
+                    Attach your resume (PDF) to get scored matches
                   </button>
                 )}
-              </span>
-              <button type="button" onClick={() => setNotice("")} aria-label="Dismiss">
-                <X size={14} />
-              </button>
+              </p>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-6">
+              {messages.map((message, index) =>
+                message.role === "user" ? (
+                  <div key={index} className="flex flex-col items-end gap-1">
+                    {message.attachment && (
+                      <div className="inline-flex max-w-[80%] items-center gap-2 rounded-control border border-hairline bg-surface px-2 py-1">
+                        <FileText size={16} strokeWidth={1.5} className="shrink-0 text-primary" />
+                        <span className="flex min-w-0 flex-col">
+                          <span className="truncate font-mono text-label">{message.attachment}</span>
+                          <span className="text-label text-ink-secondary">Saved as your resume</span>
+                        </span>
+                      </div>
+                    )}
+                    <div className="max-w-[80%] whitespace-pre-wrap rounded-card border border-hairline bg-primary-tint px-4 py-2">
+                      {message.content}
+                    </div>
+                  </div>
+                ) : (
+                  <div key={index} className={message.success === false ? "text-rejected" : ""}>
+                    <Markdown>{message.content}</Markdown>
+                    {message.translationError && (
+                      <p className="mt-1 text-small text-on-waiting">Shown in English because translation failed.</p>
+                    )}
+                    {message.jobResults && (
+                      <JobResults results={message.jobResults} resumeId={message.resumeIdUsed || resumeId} />
+                    )}
+                  </div>
+                )
+              )}
+
+              {loading && (
+                <div className="flex flex-col gap-2">
+                  <p className="text-small text-ink-secondary">{loadingText}</p>
+                  <div className="h-0.5 w-64 overflow-hidden rounded-full bg-hairline">
+                    <div className="h-full w-1/3 animate-[progress_1.4s_ease-in-out_infinite] bg-primary" />
+                  </div>
+                </div>
+              )}
+              <div ref={bottomRef} />
             </div>
           )}
+        </div>
+      </section>
 
-          <div className="rounded-2xl border border-white/10 bg-[#0f1523] p-2 shadow-xl focus-within:border-blue-500/60">
-            {(attached || uploading) && (
-              <div className="mb-1 ml-1 inline-flex items-center gap-1.5 rounded-lg bg-white/5 px-2.5 py-1 text-xs text-gray-300">
-                <FileText size={13} className="text-blue-400" />
-                {uploading ? "Uploading resume..." : `${attached} saved as your resume`}
-              </div>
-            )}
-            <textarea
-              ref={textareaRef}
-              rows={1}
-              value={input}
-              onChange={(e) => {
-                setInput(e.target.value);
-                dictationEditRef.current?.(e.target.value);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  handleSend();
-                }
-              }}
-              placeholder={
-                recording
-                  ? "Listening... speak in any language, press the square to stop"
-                  : transcribing
-                    ? "Finishing the last words..."
-                    : "Ask Veyro to find jobs, in any language..."
+      <div className="w-full max-w-[760px] px-6 pb-4">
+        {notice && (
+          <div className="mb-2 flex items-start justify-between gap-3 rounded-control border border-hairline bg-waiting-surface px-3 py-2 text-small text-on-waiting">
+            <span>
+              {notice}
+              {notice.includes("Settings") && (
+                <button type="button" onClick={onOpenSettings} className="ml-2 font-medium underline">
+                  Open Settings
+                </button>
+              )}
+            </span>
+            <button type="button" onClick={() => setNotice("")} aria-label="Dismiss">
+              <X size={14} strokeWidth={1.5} />
+            </button>
+          </div>
+        )}
+
+        <div className="flex flex-col gap-2 rounded-card border border-hairline bg-surface p-2 transition-colors duration-150 focus-within:border-primary">
+          {(attached || uploading) && (
+            <div className="inline-flex w-fit items-center gap-2 rounded-control border border-hairline bg-paper px-2 py-1">
+              <FileText size={14} strokeWidth={1.5} className="text-primary" />
+              <span className="font-mono text-label">
+                {uploading ? "Uploading resume..." : attached}
+              </span>
+              {!uploading && <span className="text-label text-ink-secondary">Saved as your resume</span>}
+            </div>
+          )}
+          <textarea
+            ref={textareaRef}
+            rows={2}
+            value={input}
+            onChange={(e) => {
+              setInput(e.target.value);
+              dictationEditRef.current?.(e.target.value);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                handleSend();
               }
-              className="block max-h-[200px] w-full resize-none bg-transparent px-2 py-2 text-sm text-white outline-none placeholder:text-gray-500"
+            }}
+            aria-label="Message"
+            placeholder={placeholder}
+            className="block max-h-[200px] w-full resize-none bg-transparent p-1 outline-none placeholder:text-ink-secondary"
+          />
+          <div className="flex items-center justify-between gap-2 border-t border-hairline pt-2">
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={uploading}
+              className="inline-flex items-center gap-1.5 rounded-control border border-hairline bg-paper px-2 py-1 text-label font-medium transition-colors duration-150 hover:bg-surface-subtle disabled:opacity-50"
+            >
+              <Paperclip size={14} strokeWidth={1.5} />
+              Attach resume (PDF)
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".pdf,application/pdf"
+              onChange={handleUpload}
+              className="hidden"
             />
-            <div className="flex items-center justify-between">
+
+            <div className="flex items-center gap-1.5">
+              {(recording || transcribing) && <VoiceMeter levelsRef={levelsRef} />}
               <button
                 type="button"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={uploading}
-                title="Attach your resume (PDF)"
-                className="flex h-9 w-9 items-center justify-center rounded-lg text-gray-400 hover:bg-white/5 hover:text-white disabled:opacity-40"
-                aria-label="Attach resume"
+                onClick={recording ? stopRecording : startRecording}
+                disabled={transcribing || (loading && !recording)}
+                title={recording ? "Stop dictating" : "Dictate in English or any Indian language"}
+                className={`inline-flex h-8 w-8 items-center justify-center rounded-control border transition-colors duration-150 disabled:opacity-40 ${
+                  recording
+                    ? "border-rejected bg-rejected-surface text-rejected"
+                    : "border-hairline bg-surface text-ink-secondary hover:bg-surface-subtle hover:text-ink"
+                }`}
+                aria-label={recording ? "Stop dictating" : "Dictate"}
               >
-                <Paperclip size={18} />
+                {transcribing ? (
+                  <Loader2 size={16} strokeWidth={1.5} className="animate-spin" />
+                ) : recording ? (
+                  <Square size={14} strokeWidth={1.5} />
+                ) : (
+                  <Mic size={16} strokeWidth={1.5} />
+                )}
               </button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".pdf,application/pdf"
-                onChange={handleUpload}
-                className="hidden"
-              />
-
-              <div className="flex items-center gap-1.5">
-                {(recording || transcribing) && <VoiceMeter levelsRef={levelsRef} />}
-                <button
-                  type="button"
-                  onClick={recording ? stopRecording : startRecording}
-                  disabled={transcribing || (loading && !recording)}
-                  title={recording ? "Stop dictating" : "Dictate in English or any Indian language"}
-                  className={`flex h-9 w-9 items-center justify-center rounded-lg transition disabled:opacity-40 ${
-                    recording
-                      ? "animate-pulse bg-red-500/20 text-red-300"
-                      : "text-gray-400 hover:bg-white/5 hover:text-white"
-                  }`}
-                  aria-label={recording ? "Stop recording" : "Dictate"}
-                >
-                  {transcribing ? (
-                    <Loader2 size={17} className="animate-spin" />
-                  ) : recording ? (
-                    <Square size={15} />
-                  ) : (
-                    <Mic size={18} />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSend()}
-                  disabled={!input.trim() || loading}
-                  className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-30"
-                  aria-label="Send"
-                >
-                  <ArrowUp size={18} />
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => handleSend()}
+                disabled={!input.trim() || loading}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-control border border-primary bg-primary text-white transition-colors duration-150 hover:bg-primary-hover disabled:opacity-40"
+                aria-label="Send"
+              >
+                <ArrowUp size={16} strokeWidth={1.5} />
+              </button>
             </div>
           </div>
-          <p className="mt-1.5 text-center text-[11px] text-gray-600">
-            Veyro prepares applications; you submit them on the job's own page.
-          </p>
         </div>
+        <p className="mt-1.5 px-1 text-label text-ink-secondary">
+          Scores can be wrong. Check the job page before applying.
+        </p>
       </div>
     </div>
   );

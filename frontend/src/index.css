@@ -1,19 +1,134 @@
-
 @import "tailwindcss";
 
-* {
-  box-sizing: border-box;
+/* Veyro, "editorial notebook": the design tokens from the Stitch design system
+   (stitch_veyro_job_search_workspace/veyro_design_system.md). */
+@theme {
+  --color-paper: #f7f5f0;
+  --color-surface: #ffffff;
+  --color-surface-subtle: #f2efe8;
+  --color-hairline: #e4e0d6;
+  --color-ink: #1c1b18;
+  --color-ink-secondary: #6b675d;
+  --color-primary: #1f5c4a;
+  --color-primary-hover: #194d3e;
+  --color-primary-tint: #eaf3ed;
+
+  --color-accepted: #2e7d4f;
+  --color-accepted-surface: #edf7f1;
+  --color-on-accepted: #1e5937;
+  --color-waiting: #b7791f;
+  --color-waiting-surface: #fbf5e8;
+  --color-on-waiting: #7a4f10;
+  --color-rejected: #b42318;
+  --color-rejected-surface: #fcecea;
+  --color-on-rejected: #8c1a11;
+  --color-interview: #3e5c76;
+  --color-interview-surface: #eef3f7;
+  --color-on-interview: #2c455b;
+
+  --font-sans: "IBM Plex Sans", "Noto Sans Devanagari", "Noto Sans Tamil", "Noto Sans Malayalam",
+    "Noto Sans Kannada", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --font-display: "Instrument Serif", Georgia, serif;
+
+  --radius-control: 6px;
+  --radius-card: 10px;
+
+  --text-display: 36px;
+  --text-display--line-height: 44px;
+  --text-display--letter-spacing: -0.5px;
+  --text-headline: 28px;
+  --text-headline--line-height: 36px;
+  --text-title: 15px;
+  --text-title--line-height: 22px;
+  --text-body: 14px;
+  --text-body--line-height: 22px;
+  --text-small: 13px;
+  --text-small--line-height: 20px;
+  --text-label: 12px;
+  --text-label--line-height: 16px;
+
+  --shadow-float: 0 8px 24px rgba(28, 27, 24, 0.08);
+  --ease-sheet: cubic-bezier(0.2, 0, 0, 1);
 }
 
-body {
-  margin: 0;
-  min-width: 320px;
-  min-height: 100vh;
-  background: #080b14;
-  color: #f8fafc;
-  font-family: Inter, system-ui, sans-serif;
+/* In the base layer, so Tailwind utilities (font, size, colour) always win. */
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
+
+  html,
+  body {
+    margin: 0;
+    min-width: 320px;
+    min-height: 100vh;
+    background: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 22px;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+    color: inherit;
+  }
+
+  /* Scores, salaries, dates and counts line up in columns. */
+  .font-mono {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Indian scripts need a little more room between lines. */
+  :lang(hi),
+  :lang(ta),
+  :lang(ml),
+  :lang(kn) {
+    line-height: 1.75;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: var(--color-primary-tint);
+  }
 }
 
-button, input {
-  font: inherit;
+@keyframes sheet-in {
+  from {
+    transform: translateX(16px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+.sheet-enter {
+  animation: sheet-in 200ms var(--ease-sheet);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sheet-enter {
+    animation: none;
+  }
+}
+
+/* The thin "working" bar under the assistant's status line. */
+@keyframes progress {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
 }
