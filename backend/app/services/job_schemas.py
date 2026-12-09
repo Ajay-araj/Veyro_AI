@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field
+import re
+from typing import Any, Dict, List, Literal, Optional
+from pydantic import BaseModel, Field, model_validator
 
 from app.schemas import MatchScoreBreakdown, PartialSkillMatch
 
@@ -12,6 +13,9 @@ class JobSearchRequest(BaseModel):
     """Request payload for POST /jobs/search."""
 
     role: Optional[str] = Field(default=None, max_length=255)
+    # "job" leaves internships out, "internship" keeps only internships, "any" both.
+    # Unset: internships only if experience_level is intern, otherwise both.
+    job_type: Optional[Literal["job", "internship", "any"]] = None
     # Other job titles to search as well (e.g. "customer support" and
     # "translator" for someone with languages); each is one more query per source.
     extra_roles: List[str] = Field(default_factory=list, max_length=2)
@@ -26,6 +30,19 @@ class JobSearchRequest(BaseModel):
     # jobs from other sources have no salary and are kept.
     min_salary: Optional[int] = Field(default=None, ge=0)
     limit: int = Field(default=10, ge=1, le=100)
+
+
+_INTERN_TITLE = re.compile(r"\b(interns?|internships?|apprentices?(hip)?)\b", re.I)
+_INTERN_TEXT = re.compile(
+    r"\b(stipend|internship (duration|period|programme|program)|duration of (the )?internship)\b", re.I
+)
+
+
+def classify_employment(title: str, description: str = "") -> str:
+    """'internship' or 'job', from the title (and tell-tale words in the description)."""
+    if _INTERN_TITLE.search(title or "") or _INTERN_TEXT.search(description or ""):
+        return "internship"
+    return "job"
 
 
 class NormalizedJobListing(BaseModel):
@@ -47,6 +64,15 @@ class NormalizedJobListing(BaseModel):
     salary_min: Optional[int] = None
     salary_max: Optional[int] = None
     salary_currency: Optional[str] = None
+    # "job" or "internship". Sources that say so set it; otherwise it is worked
+    # out from the title and description.
+    employment_type: Optional[str] = None
+
+    @model_validator(mode="after")
+    def _fill_employment_type(self) -> "NormalizedJobListing":
+        if self.employment_type not in ("job", "internship"):
+            self.employment_type = classify_employment(self.title, self.description)
+        return self
 
 
 class SourceStatusInfo(BaseModel):

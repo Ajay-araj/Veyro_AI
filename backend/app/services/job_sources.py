@@ -98,6 +98,8 @@ class JobSearchCriteria:
     # Yearly minimum, in the source's local currency. Only Adzuna supports it.
     min_salary: Optional[int] = None
     limit: int = 10
+    # "job" (no internships), "internship" (only internships), or None for both.
+    job_type: Optional[str] = None
     # Who the search is for (Careerjet requires the person's IP and browser).
     client_ip: str = ""
     client_agent: str = ""
@@ -120,13 +122,18 @@ class JobSearchCriteria:
                 terms.append(cleaned)
         return terms
 
+    def wants_internships(self) -> bool:
+        return self.job_type == "internship" or (
+            self.job_type is None
+            and (self.experience_level or "").strip().lower() in {"intern", "internship"}
+        )
+
     def primary_query_string(self) -> str:
         """Build a concise keyword query string for search APIs and URLs."""
         if self.role and self.role.strip():
             base = self.role.strip()
-            if self.experience_level and self.experience_level.strip().lower() not in base.lower():
-                if self.experience_level.strip().lower() in {"intern", "internship"}:
-                    base = f"{base} internship"
+            if self.wants_internships() and "intern" not in base.lower():
+                base = f"{base} internship"
             return base
         # No role: job sites match every word, so "Python Java PostgreSQL SQLite"
         # finds almost nothing. Search for a role built from the top skill instead.
@@ -887,8 +894,10 @@ class JSearchJobSource(_LiveKeyMixin, JobSourceAdapter):
         }
         if (criteria.work_mode or "").lower() == "remote":
             params["work_from_home"] = "true"
-        if (criteria.experience_level or "").lower() in {"intern", "internship"}:
+        if criteria.wants_internships():
             params["employment_types"] = "INTERN"
+        elif criteria.job_type == "job":
+            params["employment_types"] = "FULLTIME,PARTTIME,CONTRACTOR"
         if self.api_key.startswith("ak_"):
             # OpenWeb Ninja issues JSearch keys directly (ak_...); RapidAPI keys go to RapidAPI.
             url = "https://api.openwebninja.com/jsearch/search"
@@ -949,6 +958,12 @@ class JSearchJobSource(_LiveKeyMixin, JobSourceAdapter):
                     salary_min=low * factor if low and factor else None,
                     salary_max=high * factor if high and factor else None,
                     salary_currency=(item.get("job_salary_currency") or ("INR" if item.get("job_country") == "IN" else None)),
+                    # JSearch states the type; otherwise the title decides.
+                    employment_type=(
+                        "internship"
+                        if "INTERN" in str(item.get("job_employment_types") or item.get("job_employment_type") or "").upper()
+                        else None
+                    ),
                 )
             )
         return listings, _status(self, "ok", f"Retrieved {len(listings)} listing(s) from JSearch.", len(listings))
@@ -1182,6 +1197,8 @@ class JobspipeJobSource(_LiveKeyMixin, JobSourceAdapter):
             "posted_at_max_age_days": 30,
             "limit": self.page_size,
         }
+        if criteria.job_type == "job":
+            body["job_title_not"] = ["intern", "internship", "apprentice"]
         if (criteria.work_mode or "").lower() == "remote":
             body["remote"] = True
         place = (criteria.location or "").strip()
@@ -1300,7 +1317,7 @@ class CareerjetJobSource(_LiveKeyMixin, JobSourceAdapter):
         place = (criteria.location or "").strip()
         if place and place.lower() not in {"india", "anywhere", "anywhere in india", "remote"}:
             params["location"] = place
-        if (criteria.experience_level or "").lower() in {"intern", "internship"}:
+        if criteria.wants_internships():
             params["contract_type"] = "i"
         requester = self._session if self._session is not None else requests
         try:

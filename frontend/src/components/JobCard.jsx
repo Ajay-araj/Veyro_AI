@@ -13,6 +13,22 @@ import Markdown from "./Markdown";
 
 const isDemoJob = (job) => job?.source_name === "demo";
 
+/** "Internship" or "Job" tag, so the two are never mixed up. */
+function TypeBadge({ type }) {
+  const intern = type === "internship";
+  return (
+    <span
+      className={`shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+        intern
+          ? "border-purple-400/40 bg-purple-500/15 text-purple-200"
+          : "border-sky-400/40 bg-sky-500/10 text-sky-200"
+      }`}
+    >
+      {intern ? "Internship" : "Job"}
+    </span>
+  );
+}
+
 /** Yellow dot: demo data. Green dot: a real job fetched live from a job site. */
 export function SourceDot({ demo, className = "" }) {
   return (
@@ -70,6 +86,7 @@ export function JobCard({ rec, resumeId }) {
           <h4 className="flex items-center gap-2 text-[15px] font-semibold leading-snug text-white">
             <SourceDot demo={demo} />
             <span>{job.title}</span>
+            <TypeBadge type={job.employment_type} />
           </h4>
           <p className="mt-0.5 text-xs text-gray-400">
             {[job.company, job.location, salary].filter(Boolean).join(" · ")}

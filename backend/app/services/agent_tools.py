@@ -88,6 +88,8 @@ class DiscoverJobsArgs(BaseModel):
     role: Optional[str] = Field(default=None, max_length=255)
     # Up to 3 job titles to search (role, if given, counts as the first).
     roles: Optional[List[str]] = Field(default=None, max_length=3)
+    # "job" (default) leaves internships out; "internship" only internships; "any" both.
+    job_type: Literal["job", "internship", "any"] = "job"
     # What the user said about themselves, in their words; jobs are scored on it.
     about_me: Optional[str] = Field(default=None, max_length=2000)
     skills: Optional[List[str]] = None
@@ -371,6 +373,13 @@ def _run_search_knowledge(
     return data, summary, sources
 
 
+def _experience_for(job_type: str, level: Optional[str]) -> Optional[str]:
+    """A saved 'intern' level must not turn a request for jobs into internships."""
+    if job_type == "job" and (level or "").strip().lower() in {"intern", "internship"}:
+        return None
+    return level
+
+
 def _run_discover_jobs(
     ctx: AgentToolContext,
     args: DiscoverJobsArgs,
@@ -390,12 +399,13 @@ def _run_discover_jobs(
             titles.append(cleaned[:255])
     req = JobRecommendationsRequest(
         role=titles[0] if titles else profile.target_role,
+        job_type=args.job_type,
         extra_roles=titles[1:3],
         about_candidate=(args.about_me or "").strip() or None,
         skills=list(args.skills or []),
         location=args.location or profile.location,
         work_mode=args.work_mode or profile.work_mode,
-        experience_level=args.experience_level or profile.experience_level,
+        experience_level=_experience_for(args.job_type, args.experience_level or profile.experience_level),
         resume_id=eff_resume_id if args.match_with_resume else None,
         min_salary=args.min_salary or profile_salary,
         limit=args.limit,
@@ -494,7 +504,8 @@ def format_job_results(data: Dict[str, Any], *, limit: int = 10) -> str:
         if salary:
             details.append(salary)
         lines.append(
-            f"{idx}. {job.get('title', 'Untitled')}"
+            f"{idx}. [{'Internship' if job.get('employment_type') == 'internship' else 'Job'}] "
+            f"{job.get('title', 'Untitled')}"
             + (f" ({', '.join(details)})" if details else "")
             + (
                 f": {rec['fit_score']:g}/5. {rec.get('fit_summary') or ''} {job.get('source_url', '')}"
@@ -625,7 +636,8 @@ class AgentToolRegistry:
                     "user's message. about_me: what the user said about themselves (skills, "
                     "languages, strengths, wishes) in their words. match_with_resume: false when "
                     "the request is about other work than the resume shows. "
-                    "Args: {role?: str, roles?: list[str], about_me?: str, skills?: list[str], "
+                    "job_type: 'job' (default, no internships), 'internship', or 'any' for both. "
+                    "Args: {role?: str, roles?: list[str], about_me?: str, job_type?: str, skills?: list[str], "
                     "location?: str, work_mode?: str, "
                     "experience_level?: str, resume_id?: int, match_with_resume?: bool, "
                     "min_salary?: int (yearly, local currency; multiply a monthly figure by 12), "

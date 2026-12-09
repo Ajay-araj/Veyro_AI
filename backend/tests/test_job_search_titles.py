@@ -254,3 +254,57 @@ class TestClientInfo(unittest.TestCase):
         with TestClient(app) as client:
             got = client.get("/who", headers={"X-Forwarded-For": "5.6.7.8, 10.0.0.1", "User-Agent": "Browser/1"})
         self.assertEqual(got.json(), ["5.6.7.8", "Browser/1"])
+
+
+class TestJobsVersusInternships(unittest.TestCase):
+    def test_listings_are_labelled(self):
+        from app.services.job_schemas import classify_employment
+
+        self.assertEqual(classify_employment("Python Developer Intern"), "internship")
+        self.assertEqual(classify_employment("Summer Internship - Marketing"), "internship")
+        self.assertEqual(classify_employment("Trainee", "Monthly stipend of Rs 10,000"), "internship")
+        self.assertEqual(classify_employment("Customer Support Executive"), "job")
+        self.assertEqual(classify_employment("Internal Auditor"), "job")  # 'internal' is not 'intern'
+        self.assertEqual(_listing("Data Analyst Intern", "jsearch", 1).employment_type, "internship")
+
+    def test_asking_for_jobs_leaves_internships_out_and_the_reverse(self):
+        from app.services.job_discovery import _matches_filters
+        from app.services.job_sources import JobSearchCriteria
+
+        intern, job = _listing("Python Intern", "x", 1), _listing("Python Developer", "x", 2)
+        jobs_only = JobSearchCriteria(role="python", job_type="job")
+        interns_only = JobSearchCriteria(role="python", job_type="internship")
+        both = JobSearchCriteria(role="python")
+        self.assertEqual([_matches_filters(j, jobs_only) for j in (intern, job)], [False, True])
+        self.assertEqual([_matches_filters(j, interns_only) for j in (intern, job)], [True, False])
+        self.assertEqual([_matches_filters(j, both) for j in (intern, job)], [True, True])
+        # The older way of asking (experience level "intern") still means internships.
+        self.assertFalse(_matches_filters(job, JobSearchCriteria(role="python", experience_level="intern")))
+
+    def test_sources_are_asked_for_the_right_type(self):
+        from unittest.mock import MagicMock
+
+        from app.services.job_sources import JobSearchCriteria, JobspipeJobSource, JSearchJobSource
+
+        session = MagicMock()
+        session.get.return_value.status_code = 200
+        session.get.return_value.json.return_value = {"data": []}
+        JSearchJobSource(api_key="ak_x", session=session).search(JobSearchCriteria(role="python", job_type="job"))
+        self.assertEqual(session.get.call_args.kwargs["params"]["employment_types"], "FULLTIME,PARTTIME,CONTRACTOR")
+        JSearchJobSource(api_key="ak_x", session=session).search(JobSearchCriteria(role="python", job_type="internship"))
+        params = session.get.call_args.kwargs["params"]
+        self.assertEqual(params["employment_types"], "INTERN")
+        self.assertIn("internship", params["query"])
+
+        pipe = MagicMock()
+        pipe.post.return_value.status_code = 200
+        pipe.post.return_value.json.return_value = {"data": []}
+        JobspipeJobSource(api_key="jp", page_size=5, session=pipe).search(JobSearchCriteria(role="python", job_type="job"))
+        self.assertIn("intern", pipe.post.call_args.kwargs["json"]["job_title_not"])
+
+    def test_a_saved_intern_level_does_not_turn_a_job_search_into_internships(self):
+        from app.services.agent_tools import _experience_for
+
+        self.assertIsNone(_experience_for("job", "intern"))
+        self.assertEqual(_experience_for("internship", "intern"), "intern")
+        self.assertEqual(_experience_for("job", "fresher"), "fresher")

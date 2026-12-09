@@ -139,11 +139,12 @@ def _matches_filters(job: NormalizedJobListing, criteria: JobSearchCriteria) -> 
         if best_known is not None and best_known < criteria.min_salary:
             return False
 
-    if criteria.experience_level:
-        exp = criteria.experience_level.strip().lower()
-        haystack = f"{job.title} {job.experience_requirements or ''} {job.description}".lower()
-        if exp in {"intern", "internship"} and "intern" not in haystack:
+    # Jobs vs internships: asking for jobs leaves internships out, and the reverse.
+    if criteria.wants_internships():
+        if job.employment_type != "internship":
             return False
+    elif criteria.job_type == "job" and job.employment_type == "internship":
+        return False
 
     return True
 
@@ -250,6 +251,7 @@ class JobDiscoveryService:
             else None,
             min_salary=request.min_salary,
             limit=request.limit,
+            job_type=None if request.job_type in (None, "any") else request.job_type,
         )
         return criteria, resume_id, filename, resume_text, merged_skills
 
