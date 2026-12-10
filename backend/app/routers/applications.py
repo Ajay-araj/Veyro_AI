@@ -12,16 +12,42 @@ from app.services.applications import (
     ApplicationCreate,
     ApplicationDraftRequest,
     ApplicationDraftResponse,
+    ApplicationLetterResponse,
     ApplicationRecord,
     ApplicationUpdate,
     draft_application,
     list_applications,
     record_application,
     update_application,
+    write_application_letter,
 )
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import quote
+
+from pydantic import BaseModel, Field
+
+from app.database import session_user_id
+from app.services import mailer
 from app.services.career_tools_common import resolve_resume_input
 from app.services.job_discovery import JobDiscoveryService
-from app.models import Resume
+from app.models import InboxMessage, Resume, User
+from app.routers.resume import UPLOADS_DIR
+
+
+class SendApplicationRequest(BaseModel):
+    job_id: int
+    resume_id: Optional[int] = None
+    to: str = Field(..., min_length=3, max_length=255)
+    subject: str = Field(..., min_length=1, max_length=500)
+    body: str = Field(..., min_length=1, max_length=20000)
+
+
+class SendApplicationResponse(BaseModel):
+    sent: bool
+    attached: bool
+    gmail_url: Optional[str] = None
+    application_id: Optional[int] = None
 
 router = APIRouter(prefix="/applications", tags=["applications"])
 
@@ -58,6 +84,104 @@ def draft(
         return result
 
     return _execute_tool(_run)
+
+
+@router.post("/letter", response_model=ApplicationLetterResponse)
+def letter(
+    payload: ApplicationDraftRequest,
+    db: Session = Depends(get_db),
+    ai_service: AIService = Depends(get_ai_service),
+) -> ApplicationLetterResponse:
+    """Just the application email for one job (quick: one short AI call, or a plain letter)."""
+    job = _job_or_404(db, payload.job_id)
+
+    def _run() -> ApplicationLetterResponse:
+        resume_id = payload.resume_id
+        if resume_id is None:
+            latest = db.query(Resume).order_by(Resume.id.desc()).first()
+            if latest is None:
+                raise ValueError("Upload a resume first, so the letter can be based on it.")
+            resume_id = latest.id
+        _, _, resume_text = resolve_resume_input(db, resume_id=resume_id)
+        return write_application_letter(ai_service, resume_text, job)
+
+    return _execute_tool(_run)
+
+
+@router.post("/send-email", response_model=SendApplicationResponse)
+def send_email(payload: SendApplicationRequest, db: Session = Depends(get_db)) -> SendApplicationResponse:
+    """Send the application from Veyro's Gmail with the resume PDF attached.
+
+    Works for every user (no Gmail permission needed). The company's reply goes
+    to the user (Reply-To), and the user gets a copy (Cc) in their own inbox.
+    """
+    job = _job_or_404(db, payload.job_id)
+    if not mailer.is_configured():
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Email sending isn't set up on this server.")
+    user = db.get(User, session_user_id(db))
+    user_email = user.email if user else None
+
+    resume = None
+    if payload.resume_id is not None:
+        resume = db.query(Resume).filter(Resume.id == payload.resume_id).first()
+    if resume is None:
+        resume = db.query(Resume).order_by(Resume.id.desc()).first()
+    pdf: Optional[Path] = None
+    if resume is not None and resume.stored_filename:
+        candidate = UPLOADS_DIR / Path(resume.stored_filename).name
+        if candidate.is_file():
+            pdf = candidate
+
+    sender = (user.name if user and user.name else None) or (user_email.split("@")[0] if user_email else "A Veyro user")
+    sent = mailer.send_email(
+        payload.to.strip(),
+        payload.subject.strip(),
+        payload.body,
+        from_name=f"{sender} via Veyro",
+        reply_to=user_email,
+        cc=user_email,
+        attachment_path=pdf,
+        attachment_name=resume.filename if (pdf and resume) else None,
+    )
+    if not sent:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="The email couldn't be sent right now. Try again in a minute.")
+
+    record = record_application(
+        db,
+        job,
+        ApplicationCreate(
+            job_id=payload.job_id,
+            status="applied",
+            applied_via="email",
+            contact_email=payload.to.strip(),
+            cover_letter=payload.body,
+        ),
+    )
+    db.add(
+        InboxMessage(
+            application_id=record.id,
+            direction="out",
+            kind="sent",
+            sender_name="You",
+            sender_email=user_email,
+            recipient_email=payload.to.strip(),
+            subject=payload.subject.strip(),
+            body=payload.body,
+            is_demo=bool(record.is_demo),
+            is_read=True,
+            emailed=True,
+            created_at=datetime.now(timezone.utc),
+        )
+    )
+    db.commit()
+    # Opens the person's Gmail on their copy of the application.
+    gmail_url = None
+    if user_email:
+        gmail_url = (
+            f"https://mail.google.com/mail/?authuser={quote(user_email)}"
+            f"#search/{quote('in:anywhere subject:(' + payload.subject.strip() + ')')}"
+        )
+    return SendApplicationResponse(sent=True, attached=pdf is not None, gmail_url=gmail_url, application_id=record.id)
 
 
 @router.post("", response_model=ApplicationRecord)

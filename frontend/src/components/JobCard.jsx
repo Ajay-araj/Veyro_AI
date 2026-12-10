@@ -1,15 +1,14 @@
-import { useState } from "react";
-import { Check, ChevronDown, ChevronRight, Copy, Loader2, Mail } from "lucide-react";
-import { draftApplication, extractApiError, getResumeFile, recordApplication } from "../api/veyroApi";
-import { authEnabled, connectGmail, getGmailToken } from "../auth/supabase";
+import { useEffect, useState } from "react";
+import { Check, ChevronDown, ChevronRight, Copy, Loader2, Mail, Paperclip } from "lucide-react";
 import {
-  GmailNotConnected,
-  createGmailDraft,
-  downloadBlob,
-  findEmail,
-  gmailComposeUrl,
-} from "../mail/gmail";
-import Markdown from "./Markdown";
+  extractApiError,
+  getResumeFile,
+  recordApplication,
+  sendApplicationEmail,
+  writeApplicationLetter,
+} from "../api/veyroApi";
+import { authEnabled, connectGmail, getGmailToken } from "../auth/supabase";
+import { GmailApiDisabled, GmailNotConnected, createGmailDraft, findEmail, gmailComposeUrl } from "../mail/gmail";
 
 const ICON = { size: 16, strokeWidth: 1.5 };
 const isDemoJob = (job) => job?.source_name === "demo";
@@ -29,6 +28,18 @@ export function SourceDot({ demo, className = "" }) {
       title={demo ? "Demo data" : "Real job, fetched live"}
       aria-label={demo ? "Demo data" : "Real job"}
     />
+  );
+}
+
+/** Amber "Demo" tag on sample jobs and applications, so they're never taken for real ones. */
+export function DemoBadge() {
+  return (
+    <span
+      className="shrink-0 rounded border border-waiting/40 bg-waiting-surface px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-on-waiting"
+      title="Demo data: a sample job, not a real opening"
+    >
+      Demo
+    </span>
   );
 }
 
@@ -110,6 +121,7 @@ export function JobCard({ rec, resumeId, compact = false }) {
           <div className="flex flex-wrap items-center gap-2">
             <SourceDot demo={demo} />
             <h3 className="text-title font-semibold">{job.title}</h3>
+            {demo && <DemoBadge />}
             <TypeBadge type={job.employment_type} />
           </div>
           <p className="font-mono text-label text-ink">
@@ -193,281 +205,264 @@ function CopyButton({ text, label = "Copy" }) {
   );
 }
 
-const TABS = [
-  { id: "cv", label: "Tailored CV" },
-  { id: "letter", label: "Cover letter" },
-  { id: "answers", label: "Application answers" },
-  { id: "recruiter", label: "Recruiter message" },
-];
-
 /**
- * Everything needed to apply: a CV tailored to this job, a cover letter,
- * answers to common application questions, a note for the recruiter, and
- * one-click apply by email.
+ * Apply to one job: Veyro writes the application letter (editable) and gets the
+ * resume PDF ready as soon as this opens, so "Apply by email" goes straight to
+ * a Gmail draft with the resume attached. Real jobs can also be applied to on
+ * the job's own page.
  */
 function ApplyKit({ job, resumeId }) {
-  const [kit, setKit] = useState(null);
-  const [tab, setTab] = useState("letter");
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const [saved, setSaved] = useState("");
   const demo = isDemoJob(job);
-
-  async function build() {
-    setLoading(true);
-    setError("");
-    try {
-      const made = await draftApplication({ job_id: job.id, resume_id: resumeId ? Number(resumeId) : null });
-      setKit(made);
-      return made;
-    } catch (err) {
-      setError(extractApiError(err, "Couldn't prepare the apply kit."));
-      return null;
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function save(status) {
-    try {
-      await recordApplication({ job_id: job.id, status, cover_letter: kit?.cover_letter || null });
-      setSaved(status);
-    } catch (err) {
-      setError(extractApiError(err, "Couldn't save it to your applications."));
-    }
-  }
-
-  async function openAndMark() {
-    window.open(job.source_url, "_blank", "noopener,noreferrer");
-    await save("applied");
-  }
-
-  const emailApply = (
-    <EmailApply job={job} resumeId={resumeId} kit={kit} buildKit={build} onSent={() => setSaved("emailed")} />
-  );
-  const savedNote = saved && saved !== "emailed" && (
-    <p className="text-small text-on-accepted">
-      {saved === "applied" ? "Marked as applied." : "Saved for later."} It's in Applications.
-    </p>
-  );
-
-  if (!kit) {
-    return (
-      <section className="flex flex-col gap-3 rounded-control border border-hairline bg-paper p-3">
-        <p className="text-small text-ink-secondary">
-          Veyro writes a CV tailored to this job, a cover letter, answers to common application questions and a
-          short note for the recruiter, from your resume. Nothing is sent until you choose to.
-        </p>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={build} disabled={loading} className={BTN_PRIMARY}>
-            {loading && <Loader2 {...ICON} className="animate-spin" />}
-            {loading ? "Writing… about 15 s" : "Tailor CV & cover letter"}
-          </button>
-          {!demo && (
-            <button type="button" onClick={openAndMark} className={BTN_TEXT}>
-              Open job page & mark applied ↗
-            </button>
-          )}
-        </div>
-        {emailApply}
-        {savedNote}
-        {error && <p className="text-small text-rejected">{error}</p>}
-      </section>
-    );
-  }
-
-  const answersText = (kit.answers || []).map((a) => `${a.question}\n${a.answer}`).join("\n\n");
-  const body = {
-    cv: kit.tailored_resume,
-    letter: kit.cover_letter,
-    answers: answersText,
-    recruiter: kit.recruiter_message,
-  }[tab];
-
-  return (
-    <section className="flex flex-col gap-3 rounded-control border border-hairline bg-paper p-3">
-      <div role="tablist" className="flex flex-wrap gap-4 border-b border-hairline">
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            role="tab"
-            aria-selected={tab === t.id}
-            onClick={() => setTab(t.id)}
-            className={`-mb-px border-b-2 pb-2 text-small font-medium transition-colors duration-150 ${
-              tab === t.id ? "border-primary text-ink" : "border-transparent text-ink-secondary hover:text-ink"
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
-
-      <div className="max-h-80 overflow-y-auto rounded-control border border-hairline bg-surface p-3">
-        {tab === "answers" ? (
-          (kit.answers || []).map((a) => (
-            <div key={a.question} className="mb-3 last:mb-0">
-              <p className="text-small font-semibold">{a.question}</p>
-              <p className="mt-0.5">{a.answer}</p>
-            </div>
-          ))
-        ) : tab === "cv" ? (
-          <Markdown>{body || "No tailored CV was returned."}</Markdown>
-        ) : (
-          <p className="whitespace-pre-wrap">{body || "Nothing was returned."}</p>
-        )}
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2">
-        <CopyButton text={body || ""} label={`Copy ${TABS.find((t) => t.id === tab).label.toLowerCase()}`} />
-        <button type="button" onClick={() => save("saved")} className={BTN_TEXT}>
-          Save for later
-        </button>
-        {!demo && (
-          <button type="button" onClick={openAndMark} className={BTN_TEXT}>
-            Open job page & mark applied ↗
-          </button>
-        )}
-      </div>
-      {emailApply}
-      {savedNote}
-      {error && <p className="text-small text-rejected">{error}</p>}
-    </section>
-  );
-}
-
-/**
- * One click: write the email (cover letter), attach the resume PDF, and open
- * it as a Gmail draft. Demo jobs go to the demo company's inbox.
- */
-function EmailApply({ job, resumeId, kit, buildKit, onSent }) {
-  const demo = isDemoJob(job);
-  // Demo jobs list the demo company's inbox (Veyro's Gmail) in their description.
+  const [subject, setSubject] = useState(`Application for ${job.title}${job.company ? ` at ${job.company}` : ""}`);
+  const [letter, setLetter] = useState("");
+  const [resumeFile, setResumeFile] = useState(null); // { blob, filename } or null
+  const [preparing, setPreparing] = useState(true);
   const [to, setTo] = useState(() => findEmail(job.description));
-  const [askEmail, setAskEmail] = useState(false);
+  const [editTo, setEditTo] = useState(() => !demo && !findEmail(job.description));
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
+  // Why the resume couldn't be attached, and what to do: { kind: "permission" | "api", text }.
+  const [blocked, setBlocked] = useState(null);
+  const [sent, setSent] = useState(false);
+  const [copyUrl, setCopyUrl] = useState(null);
   const [error, setError] = useState("");
 
-  async function send() {
+  // Start writing the letter and fetching the PDF right away, in parallel.
+  useEffect(() => {
+    let active = true;
+    const id = resumeId ? Number(resumeId) : null;
+    Promise.all([
+      writeApplicationLetter({ job_id: job.id, resume_id: id }),
+      id ? getResumeFile(id).catch(() => null) : Promise.resolve(null),
+    ])
+      .then(([written, file]) => {
+        if (!active) return;
+        setSubject(written.subject || subject);
+        setLetter(written.letter || "");
+        setResumeFile(file);
+      })
+      .catch((err) => active && setError(extractApiError(err, "Couldn't write the application letter.")))
+      .finally(() => active && setPreparing(false));
+    return () => {
+      active = false;
+    };
+    // Prepared once per opening of the panel.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [job.id, resumeId]);
+
+  async function record(status, extra = {}) {
+    await recordApplication({ job_id: job.id, status, cover_letter: letter || null, ...extra });
+  }
+
+  // With Gmail permission (the Google app's test users), the email opens as a
+  // draft in the person's own Gmail. Everyone else: Veyro sends it from its own
+  // Gmail with the resume attached, replies going to the person, who gets a copy.
+  const ownGmail = authEnabled && Boolean(getGmailToken());
+
+  async function applyByEmail() {
     setError("");
     setNote("");
+    setBlocked(null);
     const recipient = to.trim();
     if (!recipient) {
-      setAskEmail(true);
+      setEditTo(true);
+      setError("Enter the company's or recruiter's email address.");
       return;
     }
-    // Open the tab now, inside the click, so the browser doesn't block it.
-    const tab = window.open("", "_blank");
-    if (tab) tab.document.write("<p style='font-family:sans-serif'>Preparing your application email…</p>");
+    // The own-Gmail draft opens in a new tab: open it inside the click so the
+    // browser allows it. Sending through Veyro stays on this page.
+    const tab = ownGmail ? window.open("", "_blank") : null;
+    if (tab) tab.document.write("<p style='font-family:sans-serif;color:#6b675d'>Opening Gmail…</p>");
     setBusy(true);
     try {
-      const ready = kit || (await buildKit());
-      if (!ready) throw new Error("Couldn't write the application letter.");
-      const subject = `Application for ${job.title}${job.company ? ` at ${job.company}` : ""}`;
-      const body = `${ready.cover_letter}\n\nMy resume is attached.`;
-      let pdf = null;
-      const filename = "Resume.pdf";
-      if (resumeId) {
+      if (ownGmail) {
         try {
-          pdf = await getResumeFile(resumeId);
-        } catch {
-          pdf = null; // older uploads have no stored PDF
+          const attachment = resumeFile ? { blob: resumeFile.blob, filename: resumeFile.filename } : null;
+          const url = await createGmailDraft({ to: recipient, subject, body: letter, attachment });
+          if (tab) tab.location.href = url;
+          setNote("Gmail is open with your letter and resume attached. Press Send there.");
+          await record("applied", { applied_via: "email", contact_email: recipient });
+          return;
+        } catch (err) {
+          if (!(err instanceof GmailNotConnected || err instanceof GmailApiDisabled)) throw err;
+          // Gmail permission gone: send through Veyro instead.
         }
       }
-      let url;
-      try {
-        url = await createGmailDraft({
-          to: recipient,
-          subject,
-          body,
-          attachment: pdf ? { blob: pdf, filename } : null,
-        });
-        setNote(
-          pdf
-            ? "Opened in Gmail with your resume attached. Press Send there."
-            : "Opened in Gmail. Your resume PDF wasn't stored; attach it before sending."
-        );
-      } catch (err) {
-        if (!(err instanceof GmailNotConnected)) throw err;
-        // Not connected: open a plain compose window and download the PDF to attach.
-        url = gmailComposeUrl({ to: recipient, subject, body });
-        if (pdf) downloadBlob(pdf, filename);
-        setNote(
-          `Opened Gmail with the message filled in.${pdf ? " Your resume was downloaded: attach it, then Send." : ""} ` +
-            "Connect Gmail to attach it automatically."
-        );
-      }
-      if (tab) tab.location.href = url;
-      else window.open(url, "_blank");
-      await recordApplication({
+      const result = await sendApplicationEmail({
         job_id: job.id,
-        status: "applied",
-        applied_via: "email",
-        contact_email: recipient,
-        cover_letter: ready.cover_letter,
+        resume_id: resumeId ? Number(resumeId) : null,
+        to: recipient,
+        subject,
+        body: letter,
       });
-      onSent?.();
+      tab?.close();
+      setSent(true);
+      setCopyUrl(result.gmail_url || null);
+      setNote(
+        result.attached
+          ? `Application sent to ${recipient} with your resume attached. Replies come straight to your email.`
+          : `Application sent to ${recipient}. Your resume's PDF isn't stored, so it wasn't attached; upload it again in the chat.`
+      );
     } catch (err) {
       tab?.close();
-      setError(extractApiError(err, err.message || "Couldn't prepare the email."));
+      setError(extractApiError(err, err.message || "Couldn't send the application."));
     } finally {
       setBusy(false);
     }
   }
 
+  /** The letter in Gmail without the attachment, if the person still wants it. */
+  async function openWithoutAttachment() {
+    window.open(gmailComposeUrl({ to: to.trim(), subject, body: letter }), "_blank");
+    setBlocked(null);
+    setNote("Gmail is open with your letter. Attach your resume there before sending.");
+    try {
+      await record("applied", { applied_via: "email", contact_email: to.trim() });
+    } catch {
+      // the email itself is what matters
+    }
+  }
+
+  async function openJobPage() {
+    window.open(job.source_url, "_blank", "noopener,noreferrer");
+    try {
+      await record("applied", { applied_via: "link" });
+      setNote("Marked as applied. It's in Applications.");
+    } catch (err) {
+      setError(extractApiError(err, "Couldn't save it to your applications."));
+    }
+  }
+
+  async function saveForLater() {
+    try {
+      await record("saved");
+      setNote("Saved for later. It's in Applications.");
+    } catch (err) {
+      setError(extractApiError(err, "Couldn't save it."));
+    }
+  }
+
   return (
-    <div className="flex flex-col gap-2 border-t border-hairline pt-3">
-      <div className="flex flex-wrap items-end gap-2">
-        {(askEmail || to) && (
-          <label className="flex min-w-[220px] flex-1 flex-col gap-1">
-            <span className="text-label font-medium text-ink-secondary">Send to</span>
-            <input
-              type="email"
-              value={to}
-              onChange={(e) => setTo(e.target.value)}
-              placeholder="careers@company.in"
-              className="rounded-control border border-hairline bg-surface px-2 py-1.5 font-mono text-small outline-none focus:border-primary"
-            />
-          </label>
+    <section className="flex flex-col gap-3 rounded-control border border-hairline bg-paper p-3">
+      <div className="flex items-center justify-between gap-2">
+        <h4 className="text-small font-semibold">Application letter</h4>
+        {letter && <CopyButton text={letter} label="Copy" />}
+      </div>
+
+      {preparing ? (
+        <p className="flex items-center gap-2 rounded-control border border-hairline bg-surface p-3 text-small text-ink-secondary">
+          <Loader2 {...ICON} className="animate-spin" /> Writing your application letter…
+        </p>
+      ) : (
+        <>
+          <p className="font-mono text-label text-ink-secondary">Subject: {subject}</p>
+          <textarea
+            value={letter}
+            onChange={(e) => setLetter(e.target.value)}
+            rows={10}
+            aria-label="Application letter"
+            className="w-full resize-y rounded-control border border-hairline bg-surface p-3 text-small leading-relaxed outline-none focus:border-primary"
+          />
+          <p className="flex items-center gap-1.5 text-small text-ink-secondary">
+            <Paperclip size={14} strokeWidth={1.5} />
+            {resumeFile ? (
+              <>
+                <span className="font-mono text-ink">{resumeFile.filename}</span> will be attached
+              </>
+            ) : (
+              "No stored resume PDF to attach. Upload your resume again in the chat to attach it."
+            )}
+          </p>
+        </>
+      )}
+
+      {!demo && editTo && (
+        <label className="flex flex-col gap-1">
+          <span className="text-label font-medium text-ink-secondary">Send to</span>
+          <input
+            type="email"
+            value={to}
+            onChange={(e) => setTo(e.target.value)}
+            placeholder="careers@company.in"
+            className="rounded-control border border-hairline bg-surface px-2 py-1.5 font-mono text-small outline-none focus:border-primary"
+          />
+        </label>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" onClick={applyByEmail} disabled={busy || preparing || !letter || sent} className={BTN_PRIMARY}>
+          {busy ? <Loader2 {...ICON} className="animate-spin" /> : sent ? <Check {...ICON} /> : <Mail {...ICON} />}
+          {busy ? (ownGmail ? "Opening Gmail…" : "Sending…") : sent ? "Application sent" : ownGmail ? "Apply by email" : "Send application"}
+        </button>
+        {!demo && (
+          <button type="button" onClick={openJobPage} className={BTN_SECONDARY}>
+            Open job page & mark applied ↗
+          </button>
         )}
-        <button type="button" onClick={send} disabled={busy} className={BTN_PRIMARY}>
-          {busy ? <Loader2 {...ICON} className="animate-spin" /> : <Mail {...ICON} />}
-          {busy ? "Preparing email…" : "Apply by email"}
+        <button type="button" onClick={saveForLater} className={BTN_TEXT}>
+          Save for later
         </button>
       </div>
-      {askEmail && !to && (
-        <p className="text-small text-ink-secondary">This listing shows no email address. Enter the company's or recruiter's email.</p>
-      )}
-      <p className="text-small text-ink-secondary">
-        {demo
-          ? "Demo job: the company replies to your Gmail and to Messages in about 30 seconds."
-          : "Opens a Gmail draft with your cover letter and resume PDF attached. Nothing is sent until you press Send in Gmail."}
-      </p>
-      {authEnabled && !getGmailToken() && (
-        <p className="rounded-control border border-hairline bg-waiting-surface px-2 py-1.5 text-small text-on-waiting">
-          Gmail isn't connected, so the PDF will be downloaded for you to attach.{" "}
-          <button type="button" onClick={() => connectGmail()} className="font-medium underline">
-            Connect Gmail
+
+      {!demo && to && !editTo && (
+        <p className="text-small text-ink-secondary">
+          Sends to <span className="font-mono text-ink">{to}</span>{" "}
+          <button type="button" onClick={() => setEditTo(true)} className="font-medium text-primary hover:underline">
+            Change
           </button>
         </p>
       )}
-      {note && <p className="text-small text-on-accepted">{note}</p>}
+      <p className="text-small text-ink-secondary">
+        {demo
+          ? "Demo job: it goes to the demo company. Their reply reaches your Gmail and Messages in about 30 seconds."
+          : ownGmail
+            ? "Opens a draft in your Gmail with your resume attached. Nothing is sent until you press Send there."
+            : "Sends now from Veyro with your resume attached. Replies come to your email, and you get a copy in your Gmail."}
+      </p>
+      {note && (
+        <div className="flex flex-col gap-1 rounded-control border border-hairline bg-accepted-surface px-3 py-2 text-small text-on-accepted">
+          <p className="flex items-center gap-1.5 font-medium">
+            {sent && <Check size={14} strokeWidth={1.5} />}
+            {note}
+          </p>
+          {copyUrl && (
+            <p>
+              Your copy reaches your Gmail in a few seconds.{" "}
+              <a href={copyUrl} target="_blank" rel="noreferrer" className="font-medium underline">
+                View your copy in Gmail ↗
+              </a>{" "}
+              (if it isn't in the inbox, check Spam and mark it "Not spam").
+            </p>
+          )}
+        </div>
+      )}
+      {blocked && (
+        <div className="flex flex-col gap-2 rounded-control border border-hairline bg-waiting-surface p-3 text-small text-on-waiting">
+          <p>{blocked.text}</p>
+          <div className="flex flex-wrap items-center gap-3">
+            {blocked.kind === "permission" && (
+              <button type="button" onClick={() => connectGmail()} className={BTN_PRIMARY}>
+                Allow Gmail access
+              </button>
+            )}
+            <button type="button" onClick={openWithoutAttachment} className="font-medium underline">
+              Open Gmail without the attachment
+            </button>
+          </div>
+        </div>
+      )}
       {error && <p className="text-small text-rejected">{error}</p>}
-    </div>
+    </section>
   );
 }
 
-const MORE_STEP = 15; // more jobs shown per "Show more" press
-
-/** The scan summary, the best jobs, every other job found, and the filtered ones. */
+/** The scan summary, the jobs picked for this request, demo jobs, and the filtered ones. */
 export function JobResults({ results, resumeId }) {
   const [showSkipped, setShowSkipped] = useState(false);
-  const [moreShown, setMoreShown] = useState(MORE_STEP);
-  const recs = results.recommendations || [];
-  const more = results.more_jobs || [];
+  // The best jobs (4/5+) first, then the closest of the rest; up to 10 in all.
+  const jobs = [...(results.recommendations || []), ...(results.more_jobs || [])];
   const skipped = results.skipped || [];
-  const threshold = results.min_fit_score || 4;
+  const demoJobs = results.demo_jobs || [];
   const searchable = (results.source_statuses || []).filter((s) => s.status !== "search_link_only");
   const working = searchable.filter((s) => s.status === "ok").map((s) => s.display_name.split(" (")[0]);
   const missingFeeds = searchable
@@ -476,9 +471,7 @@ export function JobResults({ results, resumeId }) {
 
   const summary = [
     `${results.scanned_count || 0} scanned`,
-    `${recs.length} worth applying (${threshold}/5+)`,
-    more.length && `${more.length} more below`,
-    skipped.length && `${skipped.length} filtered out`,
+    `${jobs.length} shown`,
     working.length && `Sources: ${working.join(", ")}`,
   ].filter(Boolean);
 
@@ -486,32 +479,28 @@ export function JobResults({ results, resumeId }) {
     <div className="mt-3 flex flex-col gap-4">
       <p className="font-mono text-label text-ink-secondary">{summary.join(" · ")}</p>
 
-      {recs.length > 0 && (
-        <section aria-label="Worth applying" className="flex flex-col gap-3">
-          {recs.map((rec, i) => (
+      {jobs.length > 0 && (
+        <section aria-label="Jobs" className="flex flex-col gap-3">
+          {jobs.map((rec, i) => (
             <JobCard key={rec.job.id || rec.job.source_url || i} rec={rec} resumeId={resumeId} />
           ))}
+          <p className="text-small text-ink-secondary">Want more? Ask "show me more jobs" and I'll find new ones.</p>
         </section>
       )}
 
-      {more.length > 0 && (
-        <section aria-label="More jobs" className="flex flex-col gap-3">
-          <h3 className="text-small font-semibold">
-            {recs.length ? "More jobs" : "Jobs found"}{" "}
-            <span className="font-mono font-normal text-ink-secondary">({more.length})</span>
-          </h3>
-          {more.slice(0, moreShown).map((rec, i) => (
-            <JobCard key={rec.job.id || rec.job.source_url || `more-${i}`} rec={rec} resumeId={resumeId} compact />
+      {demoJobs.length > 0 && (
+        <section aria-label="Demo jobs" className="flex flex-col gap-3 border-t border-hairline pt-4">
+          <div>
+            <h3 className="flex items-center gap-2 text-small font-semibold">
+              <SourceDot demo /> Demo jobs <span className="font-mono font-normal text-ink-secondary">({demoJobs.length})</span>
+            </h3>
+            <p className="text-small text-ink-secondary">
+              Sample listings for trying the apply flow. Not real openings; the company's reply is simulated.
+            </p>
+          </div>
+          {demoJobs.map((job) => (
+            <JobCard key={`demo-${job.id}`} rec={{ job, fit_score: null, match_score: 0 }} resumeId={resumeId} compact />
           ))}
-          {more.length > moreShown && (
-            <button
-              type="button"
-              onClick={() => setMoreShown((n) => n + MORE_STEP)}
-              className="w-full rounded-control border border-hairline bg-surface py-2 text-small font-medium transition-colors duration-150 hover:bg-surface-subtle"
-            >
-              Show {Math.min(MORE_STEP, more.length - moreShown)} more
-            </button>
-          )}
         </section>
       )}
 

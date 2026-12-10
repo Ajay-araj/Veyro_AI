@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import json
 import random
+import re
 from typing import Dict, List, Optional
 from zoneinfo import ZoneInfo
 
@@ -91,6 +92,99 @@ DEMO_JOBS: List[DemoJob] = [
     ),
 ]
 
+# More demo jobs across common kinds of work (tech, trades, BPO, office).
+DEMO_JOBS += [
+    DemoJob(
+        "orbit-system-engineer", "System Engineer (Linux & Networking)", "Orbit Infotech",
+        "Pune, Maharashtra, India", (420000, 600000), ("Linux", "Networking", "Shell"),
+        "Look after Linux servers, user accounts, backups and office networks. Handle tickets and "
+        "keep systems patched. 0-2 years; CCNA or RHCSA is a plus.",
+        "accepted", "Rahul Kulkarni, IT Infrastructure Manager",
+        "Orbit Infotech, 4th Floor, Magarpatta Cybercity, Hadapsar, Pune, Maharashtra 411013",
+    ),
+    DemoJob(
+        "zenith-computer-operator", "Computer Operator & Data Entry", "Zenith Logistics",
+        "Coimbatore, Tamil Nadu, India", (168000, 216000), ("MS Excel", "Typing"),
+        "Enter shipment details, keep Excel registers up to date and prepare daily reports. "
+        "Typing speed of 30+ words per minute. Freshers welcome; Tamil and English needed.",
+        "accepted", "Lakshmi Narayanan, Office Manager",
+        "Zenith Logistics, 2nd Floor, Avinashi Road, Peelamedu, Coimbatore, Tamil Nadu 641004",
+    ),
+    DemoJob(
+        "voltline-electrician", "Electrician (Industrial & Building Maintenance)", "VoltLine Facility Services",
+        "Thrissur, Kerala, India", (240000, 330000), ("Electrical wiring",),
+        "Install and repair wiring, panels and motors at client sites. ITI in Electrical with a "
+        "valid wireman licence. 1-3 years of experience; overtime paid.",
+        "accepted", "Joseph Varghese, Maintenance Supervisor",
+        "VoltLine Facility Services, Shoranur Road, Thiruvambady, Thrissur, Kerala 680022",
+    ),
+    DemoJob(
+        "pixelcraft-web-designer", "Web Designer (Figma, HTML, CSS)", "PixelCraft Studio",
+        "Remote, India", (300000, 420000), ("Figma", "HTML", "CSS"),
+        "Design landing pages and small business websites in Figma and build them in HTML and CSS. "
+        "Share a portfolio link. Freshers with good samples are welcome.",
+        "rejected", "Meera Joshi, Design Lead", "",
+        "We have chosen a candidate with more client website work in their portfolio. Please apply "
+        "again once you have a few more live sites to show.",
+    ),
+    DemoJob(
+        "brightbyte-frontend", "Frontend Developer (React)", "BrightByte Technologies",
+        "Bengaluru, Karnataka, India", (480000, 720000), ("React", "JavaScript", "CSS"),
+        "Build responsive screens in React and TypeScript, connect REST APIs and fix UI bugs. "
+        "0-2 years of experience; a GitHub profile with projects helps.",
+        "accepted", "Vikram Shetty, Engineering Manager", "",
+    ),
+    DemoJob(
+        "stackforge-mern", "MERN Stack Developer", "StackForge Labs",
+        "Kochi, Kerala, India", (420000, 660000), ("MongoDB", "Express", "React", "Node.js"),
+        "Build full-stack features with MongoDB, Express, React and Node.js, write REST APIs and "
+        "deploy to the cloud. Freshers with a full-stack project are welcome.",
+        "accepted", "Anjali Menon, Tech Lead",
+        "StackForge Labs, Thejaswini Building, Technopark Phase 1, Kochi, Kerala 682030",
+    ),
+    DemoJob(
+        "corebridge-java", "Java Developer (Spring Boot)", "CoreBridge Software",
+        "Hyderabad, Telangana, India", (500000, 800000), ("Java", "Spring Boot", "SQL"),
+        "Develop backend services in Java and Spring Boot with MySQL. Write unit tests and review "
+        "code. 0-2 years of experience; good OOP and SQL basics required.",
+        "rejected", "Srinivas Rao, Senior Engineering Manager", "",
+        "We are looking for someone with more hands-on Spring Boot experience for this opening. "
+        "We will keep your resume for upcoming fresher roles.",
+    ),
+    DemoJob(
+        "callnest-bpo-voice", "BPO Voice Process (Hindi & English)", "CallNest Solutions",
+        "Noida, Uttar Pradesh, India", (216000, 300000), ("Communication",),
+        "Answer inbound customer calls for a telecom client in Hindi and English. Rotational "
+        "shifts with cab facility. Freshers and graduates welcome.",
+        "accepted", "Pooja Verma, HR Executive",
+        "CallNest Solutions, Tower B, Sector 62, Noida, Uttar Pradesh 201309",
+    ),
+    DemoJob(
+        "datanest-bpo-nonvoice", "BPO Non-Voice (Chat & Email Support)", "DataNest Services",
+        "Mohali, Punjab, India", (192000, 264000), ("Communication", "Typing"),
+        "Reply to customer chats and emails for an e-commerce client. Good written English and "
+        "typing speed. Day shift, 5 days a week.",
+        "rejected", "Harpreet Kaur, Team Leader", "",
+        "All seats in this batch are now filled. We will contact you when the next batch opens.",
+    ),
+    DemoJob(
+        "finpoint-accounts", "Accounts Executive (Tally & GST)", "FinPoint Associates",
+        "Chennai, Tamil Nadu, India", (240000, 360000), ("Tally", "GST", "MS Excel"),
+        "Handle billing, GST returns, bank reconciliation and vouchers in Tally. B.Com graduates "
+        "with Tally knowledge preferred.",
+        "accepted", "Ramesh Iyer, Finance Manager",
+        "FinPoint Associates, 3rd Floor, Anna Salai, Teynampet, Chennai, Tamil Nadu 600018",
+    ),
+    DemoJob(
+        "cloudrise-it-support", "IT Support Engineer (Desktop & Network)", "CloudRise IT Services",
+        "Ahmedabad, Gujarat, India", (264000, 384000), ("Windows", "Networking"),
+        "Set up laptops, fix Windows and printer issues, manage Wi-Fi and help users on call. "
+        "Diploma or degree in IT; freshers welcome.",
+        "accepted", "Nirav Patel, IT Manager",
+        "CloudRise IT Services, Sindhu Bhavan Road, Bodakdev, Ahmedabad, Gujarat 380054",
+    ),
+]
+
 _BY_URL: Dict[str, DemoJob] = {f"{DEMO_URL_PREFIX}{job.slug}": job for job in DEMO_JOBS}
 _TIMES = [(10, 0), (11, 30), (14, 0), (15, 30)]
 
@@ -135,6 +229,33 @@ def ensure_demo_jobs(db: Session) -> List[DiscoveredJob]:
     for row in rows:
         db.refresh(row)
     return rows
+
+
+_WORD = re.compile(r"[a-z]+")
+
+
+def demo_jobs_for_search(
+    db: Session, search_words: str, job_type: Optional[str] = None, limit: int = 3
+) -> List[DiscoveredJob]:
+    """The demo jobs closest to what the person searched for, for a 'Demo jobs' section.
+
+    job_type "job" leaves demo internships out, "internship" keeps only them.
+    """
+    from app.services.job_schemas import classify_employment
+
+    rows = ensure_demo_jobs(db)
+    if job_type in ("job", "internship"):
+        rows = [r for r in rows if classify_employment(r.title, r.description) == job_type]
+    wanted = {w for w in _WORD.findall((search_words or "").lower()) if len(w) > 2}
+
+    def overlap(row: DiscoveredJob) -> int:
+        words = set(_WORD.findall(f"{row.title} {row.description} {row.required_skills_json}".lower()))
+        return len(wanted & words)
+
+    ranked = sorted(enumerate(rows), key=lambda pair: (-overlap(pair[1]), pair[0]))
+    matching = [row for _, row in ranked if overlap(row) > 0]
+    # Only demo jobs that match the search; a few general ones if none do.
+    return (matching or [row for _, row in ranked])[:limit]
 
 
 def schedule_reply(record: JobApplication) -> None:

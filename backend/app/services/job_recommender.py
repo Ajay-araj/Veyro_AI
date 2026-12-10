@@ -209,7 +209,11 @@ class JobRecommender:
             )
         )
 
-        jobs = search_resp.jobs
+        excluded = {url.strip().rstrip("/").lower() for url in request.exclude_urls if url}
+        jobs = [
+            job for job in search_resp.jobs
+            if job.source_url.strip().rstrip("/").lower() not in excluded
+        ]
         if not jobs:
             return JobRecommendationsResponse(
                 resume_id=resume_id,

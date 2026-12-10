@@ -180,6 +180,46 @@ def rename_conversation(db: Session, conversation_id: int, title: str) -> Conver
     return conv
 
 
+def shown_job_urls(db: Session, conv: Conversation) -> List[str]:
+    """Links of the real jobs already shown in this chat's replies."""
+    urls: List[str] = []
+    rows = (
+        db.query(ConversationMessage.payload_json)
+        .filter(ConversationMessage.conversation_id == conv.id, ConversationMessage.role == "assistant")
+        .all()
+    )
+    for (payload_json,) in rows:
+        try:
+            results = (json.loads(payload_json) if payload_json else {}).get("job_results") or {}
+        except ValueError:
+            continue
+        for key in ("recommendations", "more_jobs"):
+            for rec in results.get(key) or []:
+                url = ((rec or {}).get("job") or {}).get("source_url")
+                if url:
+                    urls.append(url)
+    return urls
+
+
+def truncate_conversation(db: Session, conversation_id: int, keep: int) -> int:
+    """Keep the first `keep` messages and delete the rest (an earlier prompt was edited)."""
+    conv = db.query(Conversation).filter(Conversation.id == conversation_id).first()
+    if conv is None:
+        raise LookupError(f"Conversation {conversation_id} not found.")
+    rows = (
+        db.query(ConversationMessage)
+        .filter(ConversationMessage.conversation_id == conv.id)
+        .order_by(ConversationMessage.id)
+        .all()
+    )
+    removed = 0
+    for row in rows[max(0, keep):]:
+        db.delete(row)
+        removed += 1
+    db.commit()
+    return removed
+
+
 def delete_conversation(db: Session, conversation_id: int) -> None:
     conv = db.query(Conversation).filter(Conversation.id == conversation_id).first()
     if conv is None:

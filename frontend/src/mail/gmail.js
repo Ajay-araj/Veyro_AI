@@ -55,6 +55,8 @@ async function buildMime({ to, subject, body, attachment }) {
 }
 
 export class GmailNotConnected extends Error {}
+/** Signed in with permission, but the Gmail API is off in the Google Cloud project. */
+export class GmailApiDisabled extends Error {}
 
 /** Create a Gmail draft and return the URL that opens it. */
 export async function createGmailDraft({ to, subject, body, attachment }) {
@@ -67,8 +69,27 @@ export async function createGmailDraft({ to, subject, body, attachment }) {
     body: JSON.stringify({ message: { raw } }),
   });
   if (resp.status === 401 || resp.status === 403) {
+    // Google says why: the API is switched off, the permission is missing, or it expired.
+    let reason = "";
+    let message = "";
+    try {
+      const data = await resp.json();
+      reason = data?.error?.errors?.[0]?.reason || data?.error?.status || "";
+      message = data?.error?.message || "";
+    } catch {
+      // no details
+    }
+    if (reason === "accessNotConfigured" || /has not been used|is disabled/i.test(message)) {
+      throw new GmailApiDisabled(
+        "The Gmail API is switched off in your Google Cloud project. Turn it on (APIs & Services → Library → Gmail API → Enable), wait a minute, and try again."
+      );
+    }
     forgetGmailToken();
-    throw new GmailNotConnected("Gmail access expired or was not granted. Connect Gmail again.");
+    throw new GmailNotConnected(
+      resp.status === 401
+        ? "Gmail permission expired (it lasts about an hour). Allow Gmail access again to renew it."
+        : "Gmail permission to create drafts wasn't granted. Press Allow Gmail access and tick the Gmail box."
+    );
   }
   if (!resp.ok) throw new Error(`Gmail could not create the draft (HTTP ${resp.status}).`);
   const draft = await resp.json();
@@ -81,13 +102,4 @@ export async function createGmailDraft({ to, subject, body, attachment }) {
 export function gmailComposeUrl({ to, subject, body }) {
   const q = new URLSearchParams({ view: "cm", fs: "1", to, su: subject, body });
   return `https://mail.google.com/mail/?${q.toString()}`;
-}
-
-export function downloadBlob(blob, filename) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
 }

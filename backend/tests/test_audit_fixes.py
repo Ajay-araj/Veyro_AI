@@ -299,9 +299,10 @@ class TestJobSearchSpeedAndResults(unittest.TestCase):
             }
         )
         response = CareerAgent._stop_for_time_budget(state)
+        # A short summary naming the best job; the jobs and links are on the cards.
         self.assertIn("Python Intern", response.answer)
-        self.assertIn("https://jobs.example/1", response.answer)
-        self.assertIn("linkedin.com", response.answer)
+        self.assertNotIn("http", response.answer)
+        self.assertNotIn("ran out of time", response.answer)
         self.assertNotIn("stopped early", response.answer)
 
 

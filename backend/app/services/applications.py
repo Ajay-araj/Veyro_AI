@@ -8,6 +8,7 @@ listing's own apply page, and the application is recorded here.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import logging
 from typing import Any, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -22,6 +23,8 @@ from app.services.career_tools_common import (
 )
 from app.services.demo_data import deliver_due_replies, is_demo_url, schedule_reply
 from app.services.job_schemas import NormalizedJobListing
+
+logger = logging.getLogger("veyro.applications")
 
 ApplicationStatus = Literal["saved", "applied", "interview", "offer", "accepted", "rejected"]
 
@@ -156,6 +159,64 @@ def draft_application(
         provider=ai_response.provider,
         model=ai_response.model,
     )
+
+
+_LETTER_SYSTEM_PROMPT = """You write a short job application email for a candidate, using only facts from their resume. Never invent employers, degrees, numbers or skills. Plain, specific and polite; no cliches. Return JSON only: {"letter": "the email body: greeting to the hiring team, 2 short paragraphs (who I am and why this role; my most relevant skills or projects), a line saying the resume is attached, and a sign-off with the candidate's name if the resume shows it. Under 170 words."}
+"""
+
+
+class ApplicationLetterResponse(BaseModel):
+    subject: str
+    letter: str
+    provider: Optional[str] = None
+
+
+def _candidate_name(resume_text: str) -> str:
+    """The resume's first short line, which is usually the person's name."""
+    for line in (resume_text or "").splitlines():
+        line = line.strip()
+        if line and len(line) <= 40 and not any(ch.isdigit() for ch in line) and "@" not in line:
+            return line.title() if line.isupper() else line
+    return ""
+
+
+def template_letter(resume_text: str, job: NormalizedJobListing) -> str:
+    """A plain letter used when no AI model answers, so applying never fails."""
+    name = _candidate_name(resume_text)
+    company = job.company or "your company"
+    paragraphs = [
+        f"Dear {company} hiring team,",
+        f"I would like to apply for the {job.title} role at {company}. I am keen to contribute, "
+        "learn quickly, and bring the skills described in my resume to your team.",
+        "My resume is attached. I would be glad to discuss how I can help, at a time that suits you.",
+        "Thank you for your time.",
+        f"Regards,\n{name}".rstrip(),
+    ]
+    return "\n\n".join(paragraphs)
+
+
+def write_application_letter(
+    ai_service: Any, resume_text: str, job: NormalizedJobListing
+) -> ApplicationLetterResponse:
+    """The application email for one job. Falls back to a plain letter if the AI is unavailable."""
+    subject = f"Application for {job.title}" + (f" at {job.company}" if job.company else "")
+    if not (resume_text or "").strip():
+        raise ValueError("Upload a resume first, so the letter can be based on it.")
+    try:
+        prompt = "\n\n".join([
+            f"Candidate resume:\n{resume_text.strip()[:6000]}",
+            f"Job listing:\n{untrusted(_job_text(job)[:3000])}",
+            "Write the application email and return JSON only.",
+        ])
+        data, ai_response = generate_structured_json(
+            ai_service, prompt=prompt, system_instruction=_LETTER_SYSTEM_PROMPT
+        )
+        letter = optional_clean_str(data.get("letter"))
+        if letter:
+            return ApplicationLetterResponse(subject=subject, letter=letter, provider=ai_response.provider)
+    except Exception as exc:  # any AI failure: still give the person a letter
+        logger.warning("Application letter fell back to the template (%s).", type(exc).__name__)
+    return ApplicationLetterResponse(subject=subject, letter=template_letter(resume_text, job), provider=None)
 
 
 def record_application(

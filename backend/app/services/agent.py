@@ -15,7 +15,12 @@ from app.routers.chat import should_retrieve
 from app.schemas import format_history
 from app.services.agent_schemas import AgentChatRequest, AgentChatResponse
 from app.services.agent_state import AgentState
-from app.services.agent_tools import AgentToolContext, AgentToolRegistry, format_job_results
+from app.services.agent_tools import (
+    AgentToolContext,
+    AgentToolRegistry,
+    format_job_results,
+    summarize_job_results,
+)
 from app.services.ai_provider import (
     AIService,
     AllProvidersFailedError,
@@ -50,13 +55,16 @@ _AGENT_SYSTEM_PROMPT = (
     "is about different work than the resume (or 'any job'), set match_with_resume to false so "
     "the jobs are not judged by the resume's tech skills. 'Anywhere in India' -> location "
     "'India'.\n"
+    "More jobs: when the user asks for more (\"show more\", \"find more\", \"next\"), call "
+    "discover_jobs again with the same titles and location as before; jobs already shown in "
+    "this chat are left out automatically, so new ones come back.\n"
     "Jobs vs internships: set job_type 'internship' only when the user asks for internships, "
     "'any' when they want both, and otherwise 'job' (internships are then left out). In your "
     "answer, call each result a job or an internship as its list entry says.\n\n"
     "How to write answers (the chat shows them as Markdown):\n"
     "- Be brief and warm: 2-6 short sentences or a few bullets. Plain words, no jargon.\n"
-    "- Never use # headings, horizontal rules (---), tables, or the words 'tool', 'RAG', "
-    "'observation' or 'grounded'.\n"
+    "- Never use # headings, horizontal rules (---), tables, bold text, links or URLs, or the "
+    "words 'tool', 'RAG', 'observation' or 'grounded'. Job links are already on the job cards.\n"
     "- After discover_jobs, the jobs appear as cards under your answer, so do NOT list them "
     "again. Say how many were scanned, how many are worth applying to (4/5 or more), name the "
     "best one or two and why, and suggest the next step (press Apply on a card).\n"
@@ -297,11 +305,8 @@ class CareerAgent:
         ]
         jobs_data = _latest_job_results(state)
         if jobs_data is not None:
-            # The search finished; only the write-up didn't. Show the results.
-            answer = (
-                "Here are the jobs I found (I ran out of time to write a longer summary):\n"
-                + format_job_results(jobs_data)
-            )
+            # The search finished; the jobs are shown as cards under this reply.
+            answer = summarize_job_results(jobs_data)
         else:
             answer = "This request took too long to finish, so I stopped early."
             if summaries:
@@ -422,6 +427,7 @@ class CareerAgent:
             default_job_description_id=request.job_description_id,
             default_job_description=request.job_description,
             use_rag=request.use_rag,
+            exclude_job_urls=list(request.exclude_job_urls),
         )
 
         while state.can_continue():
@@ -639,6 +645,25 @@ class CareerAgent:
                         "data": result.data,
                     }
                 )
+                if tool_name == "discover_jobs":
+                    # The jobs show as cards; a short summary from the results is
+                    # enough, and skipping another AI call keeps the search fast.
+                    state.record_step(
+                        action="final_answer",
+                        status="success",
+                        output_summary="Summarised the job search results.",
+                    )
+                    return AgentChatResponse(
+                        answer=summarize_job_results(result.data or {}),
+                        tools_used=state.tools_used,
+                        execution_steps=state.execution_steps,
+                        sources=state.sources,
+                        used_rag=state.used_rag,
+                        success=True,
+                        status="completed",
+                        provider=state.last_provider,
+                        model=state.last_model,
+                    )
             else:
                 state.record_step(
                     action="call_tool",

@@ -11,7 +11,7 @@ export default function Sheet({ title, subtitle, titleAdornment, onClose, toolba
 
   return (
     <>
-      <div onClick={onClose} className="fixed inset-0 z-30 bg-ink/20" />
+      <div onClick={onClose} className="fixed inset-0 z-30 bg-black/60" />
       <aside
         role="dialog"
         aria-label={title}

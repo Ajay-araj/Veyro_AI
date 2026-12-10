@@ -45,19 +45,19 @@ export default function AuthGate({ children }) {
     <main className="min-h-screen bg-paper p-0 text-ink md:p-6">
       <div className="mx-auto grid min-h-screen max-w-[1500px] overflow-hidden border-hairline bg-surface md:min-h-[calc(100vh-3rem)] md:grid-cols-2 md:rounded-[14px] md:border">
         {/* Left: the brand panel, ink-green with slowly moving threads. */}
-        <section className="relative hidden flex-col justify-between overflow-hidden bg-primary p-12 text-paper md:flex">
+        <section className="horizon-sky relative hidden flex-col justify-between overflow-hidden border-r border-hairline p-12 text-ink md:flex">
           <FlowLines />
           <div className="relative z-10 flex items-center gap-3">
             <VeyroMark />
             <span className="text-lg font-semibold tracking-tight">Veyro</span>
           </div>
           <div className="relative z-10 max-w-xl">
-            <p className="font-display text-[40px] leading-[1.2]">
-              Find jobs worth applying to, <em>and apply in one click.</em> Live listings, scored against your resume.
+            <p className="font-serif text-[40px] leading-[1.2]">
+              Find jobs worth applying to, <em className="text-gradient-blue pr-1">and apply in one click.</em> Live listings, scored against your resume.
             </p>
-            <p className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] uppercase tracking-[0.08em] text-paper/70">
+            <p className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] uppercase tracking-[0.08em] text-ink-secondary">
               <span>For students and early careers</span>
-              <span aria-hidden="true" className="h-3 w-px bg-paper/30" />
+              <span aria-hidden="true" className="h-3 w-px bg-hairline" />
               <span className="normal-case tracking-normal">
                 English · <span lang="hi">हिन्दी</span> · <span lang="ta">தமிழ்</span> · <span lang="ml">മലയാളം</span>
               </span>
@@ -72,7 +72,7 @@ export default function AuthGate({ children }) {
               <VeyroMark inverted />
               <span className="text-lg font-semibold tracking-tight">Veyro</span>
             </div>
-            <h1 className="font-display text-[56px] leading-[1.05] tracking-[-0.01em] sm:text-[64px]">Sign in or join.</h1>
+            <h1 className="font-serif text-[56px] leading-[1.05] tracking-[-0.01em] sm:text-[64px]">Sign in or join.</h1>
             <p className="mt-4 text-[17px] leading-relaxed text-ink-secondary">
               One click with Google. No password to remember, no form to fill.
             </p>
@@ -80,7 +80,7 @@ export default function AuthGate({ children }) {
               type="button"
               onClick={handleGoogle}
               disabled={redirecting}
-              className="mt-8 inline-flex h-12 w-full items-center justify-center gap-3 rounded-control border border-primary bg-primary text-[16px] font-medium text-white transition-colors duration-150 hover:bg-primary-hover disabled:opacity-60"
+              className="mt-8 inline-flex h-12 w-full items-center justify-center gap-3 rounded-control border border-primary bg-primary text-[16px] font-medium text-white shadow-[0_0_24px_rgba(37,99,235,0.35)] transition-colors duration-150 hover:bg-primary-hover disabled:opacity-60"
             >
               {redirecting ? (
                 <Loader2 className="animate-spin" size={18} strokeWidth={1.5} />
@@ -93,7 +93,7 @@ export default function AuthGate({ children }) {
             </button>
             {error && <p className="mt-4 text-small text-rejected">{error}</p>}
             <p className="mt-8 border-t border-hairline pt-5 text-[14px] leading-relaxed text-ink-secondary">
-              We only read your name and email. Gmail access is asked for separately, only when you apply by email.
+              We only read your name and email. Gmail access is asked for separately, only when you apply by email, and nothing is sent until you press Send.
             </p>
           </div>
         </section>
@@ -106,8 +106,8 @@ export default function AuthGate({ children }) {
 function VeyroMark({ inverted = false }) {
   return (
     <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
-      <rect width="26" height="26" rx="5" fill={inverted ? "#1F5C4A" : "#F7F5F0"} />
-      <path d="M7 7.5h3.2L13 15.6l2.8-8.1H19l-4.6 11h-2.8L7 7.5z" fill={inverted ? "#F7F5F0" : "#1F5C4A"} />
+      <rect width="26" height="26" rx="5" fill={inverted ? "#2563EB" : "#F3F4F6"} />
+      <path d="M7 7.5h3.2L13 15.6l2.8-8.1H19l-4.6 11h-2.8L7 7.5z" fill={inverted ? "#F3F4F6" : "#2563EB"} />
     </svg>
   );
 }
@@ -182,7 +182,7 @@ function FlowLines() {
         ctx.beginPath();
         ctx.moveTo(-20, th.startY + a * th.sway * 0.25);
         ctx.bezierCurveTo(th.c1x, th.c1y + a * th.sway, th.c2x + b * th.sway * 0.6, th.c2y + b * th.sway, th.endX, th.endY + a * th.sway * 0.4);
-        ctx.strokeStyle = `rgba(247, 245, 240, ${th.opacity})`;
+        ctx.strokeStyle = `rgba(147, 197, 253, ${th.opacity})`;
         ctx.lineWidth = th.width / scale;
         if (th.dash) {
           ctx.setLineDash(th.dash);

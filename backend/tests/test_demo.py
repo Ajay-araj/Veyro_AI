@@ -138,10 +138,10 @@ class TestMessagesAndSupport(unittest.TestCase):
     def test_support_request_is_emailed_and_kept_in_messages(self):
         from unittest.mock import patch
 
-        sent = {}
+        emails = []
 
         def fake_send(to, subject, body, **kwargs):
-            sent.update(to=to, subject=subject, reply_to=kwargs.get("reply_to"))
+            emails.append({"to": to, "subject": subject, "body": body, "reply_to": kwargs.get("reply_to")})
             return True
 
         with patch.object(self.messages.mailer, "support_email", return_value="help@veyro.test"), \
@@ -152,9 +152,12 @@ class TestMessagesAndSupport(unittest.TestCase):
                 "message": "The microphone button does nothing on my laptop.",
             })
         self.assertEqual(res.status_code, 200, res.text)
-        self.assertEqual(sent["to"], "help@veyro.test")
-        self.assertEqual(sent["reply_to"], "student@example.com")  # the team replies to the user
-        self.assertIn("Technical problem", sent["subject"])
+        request, ack = emails  # first to support, then the acknowledgement to the user
+        self.assertEqual(request["to"], "help@veyro.test")
+        self.assertEqual(request["reply_to"], "student@example.com")  # the team replies to the user
+        self.assertIn("Technical problem", request["subject"])
+        self.assertEqual(ack["to"], "student@example.com")
+        self.assertIn("resolve your problem soon", ack["body"])
         inbox = self.client.get("/messages").json()
         self.assertEqual(sorted(m["direction"] for m in inbox), ["in", "out"])  # request + acknowledgement
         self.assertEqual(self.client.get("/messages/unread-count").json()["unread"], 1)
@@ -169,3 +172,183 @@ class TestMessagesAndSupport(unittest.TestCase):
         })
         self.assertEqual(res.status_code, 200, res.text)
         self.assertEqual((res.json()["kind"], res.json()["sender_email"]), ("sent", "student@example.com"))
+
+
+class TestDemoJobsInSearch(unittest.TestCase):
+    def setUp(self) -> None:
+        self.engine = create_engine("sqlite://")
+        Base.metadata.create_all(bind=self.engine)
+        self.db = bind_user(Session(self.engine), 1)
+
+    def tearDown(self) -> None:
+        self.db.close()
+
+    def test_picks_the_closest_demo_jobs(self):
+        rows = demo_data.demo_jobs_for_search(self.db, "customer support Tamil Malayalam")
+        self.assertEqual(len(rows), 3)
+        self.assertIn("Customer Support", rows[0].title)
+        self.assertTrue(all(r.source == "demo" for r in rows))
+
+    def test_follows_jobs_versus_internships(self):
+        jobs = demo_data.demo_jobs_for_search(self.db, "python developer", job_type="job", limit=5)
+        interns = demo_data.demo_jobs_for_search(self.db, "python developer", job_type="internship", limit=5)
+        self.assertTrue(jobs and all("Intern" not in r.title for r in jobs))
+        self.assertEqual([r.title for r in interns], ["Python Developer Intern"])
+
+    def test_results_keep_demo_jobs_separate_from_real_ones(self):
+        from app.services.agent_tools import format_job_results
+
+        text = format_job_results({"recommendations": [], "demo_jobs": [{"title": "x"}]})
+        self.assertIn("DEMO job", text)
+        self.assertIn("not real", text)
+
+
+class TestApplicationLetter(unittest.TestCase):
+    def test_falls_back_to_a_plain_letter_when_no_ai_answers(self):
+        from app.services.applications import write_application_letter
+        from app.services.job_schemas import NormalizedJobListing
+
+        job = NormalizedJobListing(
+            title="Support Executive", company="BrightPath", description="Support role",
+            source_name="demo", source_url="https://demo.veyro.app/jobs/x", retrieved_at="2026-12-09",
+        )
+
+        class Broken:
+            def generate(self, *a, **k):
+                raise RuntimeError("all providers down")
+
+        result = write_application_letter(Broken(), "ANANYA IYER\nananya@example.com\nPython, SQL", job)
+        self.assertEqual(result.subject, "Application for Support Executive at BrightPath")
+        self.assertIn("Dear BrightPath hiring team,", result.letter)
+        self.assertIn("My resume is attached.", result.letter)
+        self.assertTrue(result.letter.endswith("Ananya Iyer"))
+        self.assertIsNone(result.provider)
+
+
+class TestTruncateConversation(unittest.TestCase):
+    def test_editing_a_prompt_drops_the_later_turns(self):
+        from app.services.workspace import add_message, conversation_detail, get_or_create_conversation, truncate_conversation
+
+        engine = create_engine("sqlite://")
+        Base.metadata.create_all(bind=engine)
+        db = bind_user(Session(engine), 1)
+        conv = get_or_create_conversation(db, None, "first")
+        for role, text in [("user", "q1"), ("assistant", "a1"), ("user", "q2"), ("assistant", "a2")]:
+            add_message(db, conv, role, text)
+        self.assertEqual(truncate_conversation(db, conv.id, 2), 2)
+        self.assertEqual([m.content for m in conversation_detail(db, conv.id).messages], ["q1", "a1"])
+        db.close()
+
+
+class TestPlainReply(unittest.TestCase):
+    def test_links_bold_and_headings_are_removed(self):
+        from app.services.plain_reply import plain_reply
+
+        raw = (
+            "## Results\n**I scanned 74 listings.** The best is [BrightPath](https://x.example/job/1) "
+            "(https://linkedin.com/jobs/view/42).\n\n---\n- Apply at https://naukri.com/abc\n- Nimbus Labs fits too."
+        )
+        out = plain_reply(raw)
+        self.assertNotIn("http", out)
+        self.assertNotIn("**", out)
+        self.assertNotIn("##", out)
+        self.assertNotIn("---", out)
+        self.assertIn("I scanned 74 listings. The best is BrightPath.", out)
+        self.assertIn("- Nimbus Labs fits too.", out)
+
+
+class TestShortSummaryAndMoreJobs(unittest.TestCase):
+    def test_summary_is_short_and_names_the_best_job(self):
+        from app.services.agent_tools import summarize_job_results
+
+        data = {
+            "scanned_count": 74, "min_fit_score": 4,
+            "recommendations": [{"job": {"title": "BPO Executive", "company": "Victory Corp"},
+                                 "fit_summary": "Good entry-level role welcoming freshers."}],
+            "more_jobs": [{"job": {"title": "Support Associate"}}],
+        }
+        text = summarize_job_results(data)
+        self.assertIn("I scanned 74 listings and picked 2 for you.", text)
+        self.assertIn("The best match is BPO Executive at Victory Corp: good entry-level role", text)
+        self.assertNotIn("[Job]", text)
+        self.assertIn("1 listing ", summarize_job_results({"scanned_count": 1, "more_jobs": [{"job": {"title": "X"}}]}))
+
+    def test_jobs_shown_earlier_in_the_chat_are_remembered(self):
+        from app.services.workspace import add_message, get_or_create_conversation, shown_job_urls
+
+        engine = create_engine("sqlite://")
+        Base.metadata.create_all(bind=engine)
+        db = bind_user(Session(engine), 1)
+        conv = get_or_create_conversation(db, None, "bpo jobs")
+        add_message(db, conv, "user", "bpo jobs")
+        add_message(db, conv, "assistant", "found", payload={"job_results": {
+            "recommendations": [{"job": {"source_url": "https://a.example/1"}}],
+            "more_jobs": [{"job": {"source_url": "https://a.example/2"}}],
+            "demo_jobs": [{"source_url": "https://demo.veyro.app/jobs/x"}],
+        }})
+        self.assertEqual(shown_job_urls(db, conv), ["https://a.example/1", "https://a.example/2"])
+        db.close()
+
+
+class TestSendApplicationEmail(unittest.TestCase):
+    def test_sent_from_veyro_with_resume_attached_reply_to_and_cc_the_user(self):
+        import tempfile
+        from datetime import datetime as _dt
+        from pathlib import Path as _P
+        from unittest.mock import patch
+
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from sqlalchemy.pool import StaticPool
+
+        from app.database import get_current_user_id, get_db
+        from app.models import Resume, User
+        from app.routers import applications
+
+        engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        Base.metadata.create_all(bind=engine)
+        uploads = _P(tempfile.mkdtemp())
+        (uploads / "stored_ab12.pdf").write_bytes(b"%PDF-1.4 resume")
+        with Session(engine) as db:
+            db.add(User(id=1, email="student@example.com", name="Ananya Iyer", created_at=_dt.now(timezone.utc)))
+            db.add(Resume(id=1, user_id=1, filename="Ananya_Resume.pdf", stored_filename="stored_ab12.pdf", extracted_text="x"))
+            db.commit()
+            job_id = demo_data.ensure_demo_jobs(bind_user(db, 1))[0].id
+
+        def override_db():
+            db = bind_user(Session(engine), 1)
+            try:
+                yield db
+            finally:
+                db.close()
+
+        app = FastAPI()
+        app.include_router(applications.router)
+        app.dependency_overrides[get_db] = override_db
+        app.dependency_overrides[get_current_user_id] = lambda: 1
+        calls = []
+
+        def fake_send(to, subject, body, **kwargs):
+            calls.append({"to": to, **kwargs})
+            return True
+
+        with patch.object(applications, "UPLOADS_DIR", uploads), \
+                patch.object(applications.mailer, "is_configured", return_value=True), \
+                patch.object(applications.mailer, "send_email", side_effect=fake_send), \
+                TestClient(app) as client:
+            res = client.post("/applications/send-email", json={
+                "job_id": job_id, "resume_id": 1, "to": "careers@demo.test",
+                "subject": "Application for Support", "body": "Dear team, ...",
+            })
+            apps = client.get("/applications").json()
+
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertTrue(res.json()["attached"])
+        self.assertIn("student%40example.com", res.json()["gmail_url"])
+        sent = calls[0]
+        self.assertEqual(sent["to"], "careers@demo.test")
+        self.assertEqual((sent["reply_to"], sent["cc"]), ("student@example.com", "student@example.com"))
+        self.assertEqual(sent["attachment_name"], "Ananya_Resume.pdf")
+        self.assertEqual(sent["from_name"], "Ananya Iyer via Veyro")
+        self.assertEqual(apps[0]["applied_via"], "email")
+        self.assertTrue(apps[0]["is_demo"] and apps[0]["reply_due_at"])  # demo company replies later

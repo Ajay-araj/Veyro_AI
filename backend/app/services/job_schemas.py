@@ -110,6 +110,8 @@ class JobRecommendationsRequest(JobSearchRequest):
     # What the person said about themselves (skills, languages, what they
     # want). Jobs are scored against it, alongside or instead of the resume.
     about_candidate: Optional[str] = Field(default=None, max_length=2000)
+    # Listings to leave out (already shown to the person in this chat).
+    exclude_urls: List[str] = Field(default_factory=list)
 
 
 class JobRecommendationItem(BaseModel):
@@ -159,3 +161,5 @@ class JobRecommendationsResponse(BaseModel):
     skipped: List[SkippedJob] = Field(default_factory=list)
     # Every other job found, scored, below the main cards (lower scores included).
     more_jobs: List[JobRecommendationItem] = Field(default_factory=list)
+    # Sample listings shown in their own section below the real jobs (never mixed in).
+    demo_jobs: List[NormalizedJobListing] = Field(default_factory=list)

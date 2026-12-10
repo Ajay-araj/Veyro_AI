@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { CircleAlert, CircleCheck, Trash2 } from "lucide-react";
+import { CircleAlert, CircleCheck, FileText, Plug, Trash2, UserRound } from "lucide-react";
 import { deleteResume, extractApiError, getSettingsStatus, saveProfile } from "../api/veyroApi";
-import { authEnabled, connectGmail, forgetGmailToken, getGmailToken } from "../auth/supabase";
+import { authEnabled, connectGmail, forgetGmailToken, getGmailToken, signOut } from "../auth/supabase";
 import Dialog, { BUTTON_PRIMARY, BUTTON_SECONDARY, FIELD, LABEL } from "./Dialog";
+import ShapeGlyph from "./ShapeGlyph";
 
 const KEY_HELP = {
   "JSearch (LinkedIn, Naukri, Indeed...)": "JSEARCH_API_KEY: subscribe to JSearch on rapidapi.com (free tier) and copy your key.",
@@ -13,9 +14,9 @@ const KEY_HELP = {
 };
 
 const TABS = [
-  { id: "profile", label: "Profile" },
-  { id: "resumes", label: "Resumes" },
-  { id: "connections", label: "Connections" },
+  { id: "profile", label: "Profile", icon: UserRound },
+  { id: "resumes", label: "Resumes", icon: FileText },
+  { id: "connections", label: "Connections", icon: Plug },
 ];
 
 function StatusRow({ ok, name, detail, action }) {
@@ -37,6 +38,7 @@ function StatusRow({ ok, name, detail, action }) {
 /** Profile, resumes, and which services are connected. Mounted only while open. */
 export default function SettingsModal({ profile, resumes, onClose, onProfileSaved, onResumesChanged }) {
   const [tab, setTab] = useState("profile");
+  const [logoutHover, setLogoutHover] = useState(false);
   const [form, setForm] = useState(() => ({
     name: profile?.name || "",
     target_role: profile?.target_role || "",
@@ -110,7 +112,18 @@ export default function SettingsModal({ profile, resumes, onClose, onProfileSave
       onClose={onClose}
       footer={
         <>
-          {message && <span className="mr-auto text-small text-ink-secondary">{message}</span>}
+          {authEnabled && (
+            <button
+              type="button"
+              onClick={() => signOut()}
+              onMouseEnter={() => setLogoutHover(true)}
+              onMouseLeave={() => setLogoutHover(false)}
+              className="mr-auto inline-flex items-center gap-2 rounded-[10px] border border-[#26272e] bg-[#16171b] px-3 py-2 text-small font-medium text-[#c9cbd2] transition-colors duration-150 hover:border-[#5a2328] hover:bg-[#2c1416] hover:text-rejected"
+            >
+              <ShapeGlyph shape="logout" size={16} idle active={logoutHover} /> Log out
+            </button>
+          )}
+          {message && <span className={`${authEnabled ? "" : "mr-auto "}text-small text-ink-secondary`}>{message}</span>}
           <button type="button" onClick={onClose} className={BUTTON_SECONDARY}>
             Close
           </button>
@@ -123,23 +136,33 @@ export default function SettingsModal({ profile, resumes, onClose, onProfileSave
       }
     >
       <div className="flex min-h-[420px] flex-col sm:flex-row">
-        <nav aria-label="Settings sections" className="flex shrink-0 gap-1 border-b border-hairline bg-paper p-3 sm:w-44 sm:flex-col sm:border-b-0 sm:border-r">
-          {TABS.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id)}
-              aria-current={tab === t.id ? "page" : undefined}
-              className={`rounded-control px-3 py-1.5 text-left text-small font-medium transition-colors duration-150 ${
-                tab === t.id ? "border border-hairline bg-surface text-ink" : "border border-transparent text-ink-secondary hover:text-ink"
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
+        <nav aria-label="Settings sections" className="flex shrink-0 gap-1 px-4 pb-2 pt-3 sm:w-48 sm:flex-col sm:pb-4">
+          {TABS.map((t) => {
+            const Icon = t.icon;
+            const active = tab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                aria-current={active ? "page" : undefined}
+                className={`relative flex items-center gap-2.5 rounded-[10px] px-3 py-2 text-left text-[14px] font-medium transition-colors duration-150 ${
+                  active
+                    ? "bg-gradient-to-r from-[#16233d] to-[#121316] text-white"
+                    : "text-[#9b9ea8] hover:bg-white/[0.03] hover:text-white"
+                }`}
+              >
+                {active && (
+                  <span className="absolute inset-y-2 left-0 w-[3px] rounded-full bg-[#3b82f6] shadow-[0_0_8px_rgba(59,130,246,0.8)]" />
+                )}
+                <Icon size={16} strokeWidth={1.75} className={active ? "text-[#7fb0ff]" : ""} />
+                {t.label}
+              </button>
+            );
+          })}
         </nav>
 
-        <div className="min-w-0 flex-1 p-5">
+        <div className="min-w-0 flex-1 px-6 pb-4 pt-3">
           {tab === "profile" && (
             <section className="flex flex-col gap-4">
               <p className="text-small text-ink-secondary">Veyro uses these whenever you ask for jobs without saying otherwise.</p>

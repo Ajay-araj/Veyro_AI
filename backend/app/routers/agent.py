@@ -14,7 +14,8 @@ from app.services.job_discovery import JobDiscoveryService
 from app.services.retrieval_service import RetrievalService
 from app.schemas import ChatTurn
 from app.services import sarvam
-from app.services.workspace import add_message, get_or_create_conversation, recent_history
+from app.services.plain_reply import plain_reply
+from app.services.workspace import add_message, get_or_create_conversation, recent_history, shown_job_urls
 
 router = APIRouter(prefix="/agent", tags=["agent"])
 
@@ -82,6 +83,8 @@ def agent_chat(
         language = None
 
     conversation = get_or_create_conversation(db, payload.conversation_id, original_message)
+    # Jobs already shown in this chat, so asking for more brings new ones.
+    payload = payload.model_copy(update={"exclude_job_urls": shown_job_urls(db, conversation)})
     if not payload.history:
         stored = recent_history(db, conversation)
         if stored:
@@ -106,6 +109,8 @@ def agent_chat(
         retrieval_service=retrieval_service,
         job_discovery_service=job_discovery_service,
     )
+    # Plain text only: the links are on the job cards, not in the reply.
+    result.answer = plain_reply(result.answer)
 
     if language and result.answer:
         result.language = language

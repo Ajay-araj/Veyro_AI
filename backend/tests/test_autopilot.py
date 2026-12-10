@@ -172,7 +172,7 @@ class TestFitScoring(unittest.TestCase):
         ai.generate.side_effect = fake_generate
         items = self._items()
         self.assertTrue(score_fit(ai, "Python developer resume", "Target role: Python Developer", items))
-        self.assertEqual(ai.generate.call_count, 2)  # 10 jobs -> batches of 8 and 2
+        self.assertEqual(ai.generate.call_count, 1)  # 10 jobs fit in one batch (up to 15)
         self.assertEqual(items[0].fit_score, 4.5)
         self.assertEqual(items[1].fit_score, 2.5)
         self.assertEqual(items[0].fit_reasons["skills"], "has Python")

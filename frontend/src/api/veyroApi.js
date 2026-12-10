@@ -203,7 +203,8 @@ export async function searchRag(payload) {
 
 // Apply assistant
 export async function draftApplication(payload) {
-  const { data } = await apiClient.post("/applications/draft", payload);
+  // The full kit is several AI-written pieces; give it longer than normal requests.
+  const { data } = await apiClient.post("/applications/draft", payload, { timeout: 120000 });
   return data;
 }
 
@@ -271,10 +272,13 @@ export async function deleteConversation(id) {
   await apiClient.delete(`/conversations/${id}`);
 }
 
-/** The original PDF of a stored resume, as a Blob. */
+/** The original PDF of a stored resume: { blob, filename }. */
 export async function getResumeFile(resumeId) {
-  const { data } = await apiClient.get(`/resumes/${resumeId}/file`, { responseType: "blob" });
-  return data;
+  const response = await apiClient.get(`/resumes/${resumeId}/file`, { responseType: "blob" });
+  const disposition = response.headers?.["content-disposition"] || "";
+  const match = disposition.match(/filename\*=UTF-8''([^;]+)|filename="?([^";]+)"?/i);
+  const filename = match ? decodeURIComponent(match[1] || match[2]) : "Resume.pdf";
+  return { blob: response.data, filename };
 }
 
 export async function getDemoJobs() {
@@ -320,5 +324,23 @@ export async function getSupportInfo() {
 
 export async function sendSupportRequest(payload) {
   const { data } = await apiClient.post("/support", payload);
+  return data;
+}
+
+/** Just the application email for a job (quick; falls back to a plain letter). */
+export async function writeApplicationLetter(payload) {
+  const { data } = await apiClient.post("/applications/letter", payload, { timeout: 90000 });
+  return data;
+}
+
+/** Keep the first `keep` messages of a chat and drop the rest (an earlier prompt was edited). */
+export async function truncateConversation(conversationId, keep) {
+  const { data } = await apiClient.post(`/conversations/${conversationId}/truncate`, null, { params: { keep } });
+  return data;
+}
+
+/** Send the application from Veyro's Gmail with the resume attached (works for everyone). */
+export async function sendApplicationEmail(payload) {
+  const { data } = await apiClient.post("/applications/send-email", payload, { timeout: 60000 });
   return data;
 }

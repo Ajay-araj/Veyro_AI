@@ -152,13 +152,27 @@ def contact_support(payload: SupportRequest, db: Session = Depends(get_db)) -> M
         body=(
             f"Thanks for contacting Veyro support about \"{payload.subject.strip()}\". "
             + (
-                f"Your message was sent to {to}; we'll reply to your email address."
+                f"We received it and will work to resolve your problem soon. We'll reply to your email address."
                 if emailed
                 else f"Email sending isn't set up on this server yet, so please also email {to} directly."
             )
         ),
         created_at=now,
     )
+    # Also email the person, from Veyro's Gmail, so they know it arrived.
+    if user and user.email:
+        first_name = (user.name or "").split(" ")[0] or "there"
+        body = "\n\n".join([
+            f"Hi {first_name},",
+            f"Thanks for contacting Veyro support. We received your message about "
+            f"\"{payload.subject.strip()}\" and we will work to resolve your problem soon. "
+            "We'll reply to this email address.",
+            f"Your message:\n{payload.message.strip()}",
+            "-- Veyro support",
+        ])
+        ack.emailed = mailer.send_email(
+            user.email, ack.subject, body, from_name="Veyro support", reply_to=to
+        )
     db.add_all([sent, ack])
     db.commit()
     db.refresh(sent)

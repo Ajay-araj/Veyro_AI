@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+import time
 import logging
 import os
 from pathlib import Path
@@ -464,10 +465,16 @@ class GroqProvider(AIProvider):
         messages.append({"role": "user", "content": prompt})
 
         try:
+            extra: Dict[str, Any] = {}
+            if "gpt-oss" in self.model:
+                # A reasoning model: keep its thinking short and leave room for the
+                # answer, or it can spend everything on thinking and return nothing.
+                extra = {"reasoning_effort": "low", "max_completion_tokens": 8192}
             completion = active_client.chat.completions.create(
                 model=self.model,
                 messages=messages,
                 timeout=effective_timeout,
+                extra_body=extra or None,
             )
         except (groq.APITimeoutError, TimeoutError) as exc:
             raise RecoverableAIError(
@@ -538,9 +545,10 @@ class GroqProvider(AIProvider):
         first_message = getattr(choices[0], "message", None) if choices else None
         content = getattr(first_message, "content", None)
         if not content or not str(content).strip():
+            finish = getattr(choices[0], "finish_reason", None) if choices else None
             raise RecoverableAIError(
                 self.name,
-                "Groq returned an empty response.",
+                f"Groq returned an empty response (finish_reason={finish}).",
             )
 
         return AIResponse(
@@ -640,11 +648,28 @@ class AIService:
                 )
 
         try:
-            response = primary.generate(
-                prompt,
-                system_instruction=system_instruction,
-                timeout=effective_timeout,
-            )
+            try:
+                response = primary.generate(
+                    prompt,
+                    system_instruction=system_instruction,
+                    timeout=effective_timeout,
+                )
+            except RecoverableAIError as first_err:
+                # "Overloaded" (503) and dropped connections usually pass in a moment:
+                # try the main model once more before switching to the backup.
+                if first_err.status_code not in (None, 500, 502, 503, 504):
+                    raise
+                logger.warning(
+                    "Primary provider=%s hiccup (status=%s); retrying once.",
+                    first_err.provider,
+                    first_err.status_code,
+                )
+                time.sleep(1.5)
+                response = primary.generate(
+                    prompt,
+                    system_instruction=system_instruction,
+                    timeout=effective_timeout,
+                )
             logger.info(
                 "AI request succeeded using primary provider=%s model=%s",
                 response.provider,

@@ -14,6 +14,7 @@ from __future__ import annotations
 from email.message import EmailMessage
 from email.utils import formataddr
 import logging
+from pathlib import Path
 import smtplib
 from typing import Optional
 
@@ -47,8 +48,11 @@ def send_email(
     *,
     from_name: str = "Veyro AI",
     reply_to: Optional[str] = None,
+    cc: Optional[str] = None,
+    attachment_path: Optional[Path] = None,
+    attachment_name: Optional[str] = None,
 ) -> bool:
-    """Send a plain-text email. Returns True if it was handed to Gmail."""
+    """Send a plain-text email (optionally with one PDF attached). True if Gmail accepted it."""
     if not is_configured() or not (to or "").strip():
         return False
     msg = EmailMessage()
@@ -57,7 +61,16 @@ def send_email(
     msg["Subject"] = subject
     if reply_to:
         msg["Reply-To"] = reply_to
+    if cc and cc.strip().lower() != to.strip().lower():
+        msg["Cc"] = cc.strip()
     msg.set_content(body)
+    if attachment_path is not None:
+        msg.add_attachment(
+            attachment_path.read_bytes(),
+            maintype="application",
+            subtype="pdf",
+            filename=attachment_name or attachment_path.name,
+        )
     try:
         host = env_value("SMTP_HOST") or "smtp.gmail.com"
         port = int(env_value("SMTP_PORT") or 587)

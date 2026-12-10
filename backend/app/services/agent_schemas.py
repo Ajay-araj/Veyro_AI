@@ -15,6 +15,9 @@ class AgentChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=10000)
     # File name of a resume attached with this message, shown with it in the chat.
     attachment_name: Optional[str] = Field(default=None, max_length=255)
+    # Set by the server, not the browser: jobs already shown in this chat, so
+    # "find more" brings new ones.
+    exclude_job_urls: List[str] = Field(default_factory=list, exclude=True)
     resume_id: Optional[int] = None
     job_description_id: Optional[int] = None
     job_description: Optional[str] = Field(default=None, max_length=50000)

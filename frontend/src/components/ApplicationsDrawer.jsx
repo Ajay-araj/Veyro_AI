@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { extractApiError, listApplications, updateApplication } from "../api/veyroApi";
 import { EmailInterviewer, InterviewDetails } from "./InterviewEmail";
-import { SourceDot } from "./JobCard";
+import { DemoBadge, SourceDot } from "./JobCard";
 import Sheet from "./Sheet";
 
 const STATUSES = ["saved", "applied", "interview", "offer", "accepted", "rejected"];
@@ -65,42 +65,11 @@ export default function ApplicationsDrawer({ onClose }) {
 
   const count = (id) => items.filter((a) => (id === "demo" ? a.is_demo : !a.is_demo)).length;
   const shown = items.filter((a) => (tab === "demo" ? a.is_demo : !a.is_demo));
+  // Saved-for-later jobs get their own section below the applications.
+  const applied = shown.filter((a) => a.status !== "saved");
+  const saved = shown.filter((a) => a.status === "saved");
 
-  return (
-    <Sheet
-      title="Applications"
-      onClose={onClose}
-      toolbar={
-        <div role="tablist" className="inline-flex rounded-control border border-hairline bg-paper p-0.5">
-          {TABS.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              role="tab"
-              aria-selected={tab === t.id}
-              onClick={() => setTab(t.id)}
-              className={`inline-flex items-center gap-2 rounded-[5px] px-3 py-1 text-small font-medium transition-colors duration-150 ${
-                tab === t.id ? "border border-hairline bg-surface text-ink" : "border border-transparent text-ink-secondary hover:text-ink"
-              }`}
-            >
-              <SourceDot demo={t.id === "demo"} />
-              {t.label} <span className="font-mono text-label text-ink-secondary">{count(t.id)}</span>
-            </button>
-          ))}
-        </div>
-      }
-    >
-      {loading && <p className="px-5 py-4 text-small text-ink-secondary">Loading…</p>}
-      {error && <p className="px-5 py-4 text-small text-rejected">{error}</p>}
-      {!loading && !error && shown.length === 0 && (
-        <p className="px-5 py-6 text-small text-ink-secondary">
-          {tab === "demo"
-            ? "No demo applications. Open Demo jobs to load samples or apply to one."
-            : "Nothing yet. Ask for jobs in the chat, then press Apply on a job."}
-        </p>
-      )}
-      <ul className="flex flex-col">
-        {shown.map((app) => {
+  function renderRow(app) {
           const waiting = app.is_demo && app.status === "applied" && app.reply_due_at;
           return (
             <li key={app.id} className="flex flex-col gap-3 border-b border-hairline bg-surface px-5 py-4">
@@ -109,6 +78,7 @@ export default function ApplicationsDrawer({ onClose }) {
                   <p className="flex items-center gap-2 font-semibold">
                     <SourceDot demo={app.is_demo} />
                     <span>{app.title}</span>
+                    {app.is_demo && <DemoBadge />}
                   </p>
                   <p className="text-small text-ink-secondary">
                     {[app.company, app.location].filter(Boolean).join(" · ") || "Company not listed"}
@@ -176,8 +146,57 @@ export default function ApplicationsDrawer({ onClose }) {
               )}
             </li>
           );
-        })}
-      </ul>
+        }
+
+  return (
+    <Sheet
+      title="Applications"
+      onClose={onClose}
+      toolbar={
+        <div role="tablist" className="inline-flex rounded-control border border-hairline bg-paper p-0.5">
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === t.id}
+              onClick={() => setTab(t.id)}
+              className={`inline-flex items-center gap-2 rounded-[5px] px-3 py-1 text-small font-medium transition-colors duration-150 ${
+                tab === t.id ? "border border-hairline bg-surface text-ink" : "border border-transparent text-ink-secondary hover:text-ink"
+              }`}
+            >
+              <SourceDot demo={t.id === "demo"} />
+              {t.label} <span className="font-mono text-label text-ink-secondary">{count(t.id)}</span>
+            </button>
+          ))}
+        </div>
+      }
+    >
+      {loading && <p className="px-5 py-4 text-small text-ink-secondary">Loading…</p>}
+      {error && <p className="px-5 py-4 text-small text-rejected">{error}</p>}
+      {!loading && !error && shown.length === 0 && (
+        <p className="px-5 py-6 text-small text-ink-secondary">
+          {tab === "demo"
+            ? "No demo applications. Open Demo jobs to load samples or apply to one."
+            : "Nothing yet. Ask for jobs in the chat, then press Apply on a job."}
+        </p>
+      )}
+      {applied.length > 0 && (
+        <section aria-label="Applied">
+          <h3 className="border-b border-hairline bg-paper px-5 py-2 text-label font-medium text-ink-secondary">
+            Applied <span className="font-mono">({applied.length})</span>
+          </h3>
+          <ul className="flex flex-col">{applied.map(renderRow)}</ul>
+        </section>
+      )}
+      {saved.length > 0 && (
+        <section aria-label="Saved for later">
+          <h3 className="border-b border-hairline bg-paper px-5 py-2 text-label font-medium text-ink-secondary">
+            Saved for later <span className="font-mono">({saved.length})</span>
+          </h3>
+          <ul className="flex flex-col">{saved.map(renderRow)}</ul>
+        </section>
+      )}
     </Sheet>
   );
 }

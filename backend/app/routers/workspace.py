@@ -11,6 +11,7 @@ from app.models import User
 from app.services import sarvam
 from app.services.job_discovery import JobDiscoveryService
 from app.services.workspace import (
+    truncate_conversation,
     ConversationDetail,
     ConversationRename,
     ConversationSummary,
@@ -85,6 +86,15 @@ def conversation(conversation_id: int, db: Session = Depends(get_db)) -> Convers
 def rename(conversation_id: int, payload: ConversationRename, db: Session = Depends(get_db)) -> ConversationSummary:
     try:
         return ConversationSummary.model_validate(rename_conversation(db, conversation_id, payload.title))
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.post("/conversations/{conversation_id}/truncate")
+def truncate(conversation_id: int, keep: int, db: Session = Depends(get_db)) -> dict:
+    """Drop every message after the first `keep` (used when the person edits an earlier prompt)."""
+    try:
+        return {"removed": truncate_conversation(db, conversation_id, keep)}
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 

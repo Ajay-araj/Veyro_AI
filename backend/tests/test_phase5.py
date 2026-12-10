@@ -413,7 +413,9 @@ class TestPhase5JobDiscovery(unittest.TestCase):
         data = resp.json()
         self.assertTrue(data["success"])
         self.assertEqual(data["tools_used"], ["discover_jobs"])
-        self.assertIn("remotive.com", data["answer"])
+        # The reply is plain text; the job links are on the cards (job_results).
+        self.assertNotIn("http", data["answer"])
+        self.assertIn("CloudScale", data["answer"])
 
 
 if __name__ == "__main__":

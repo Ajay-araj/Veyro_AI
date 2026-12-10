@@ -108,6 +108,8 @@ def create_app(rag_service: Optional[RAGService] = None) -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        # So the browser can read the resume's file name when attaching it to an email.
+        expose_headers=["Content-Disposition"],
     )
 
     application.state.ai_service = AIService()

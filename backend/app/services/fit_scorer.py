@@ -16,10 +16,10 @@ from app.services.job_schemas import JobRecommendationItem
 
 logger = logging.getLogger("veyro.fit_scorer")
 
-BATCH_SIZE = 8
-MAX_SCORED = 48
-_RESUME_CHARS = 6000
-_JOB_CHARS = 700
+BATCH_SIZE = 15
+MAX_SCORED = 15
+_RESUME_CHARS = 3000
+_JOB_CHARS = 500
 
 _SYSTEM_PROMPT = (
     "You are a strict recruiter screening jobs for one candidate. For each job, score how "

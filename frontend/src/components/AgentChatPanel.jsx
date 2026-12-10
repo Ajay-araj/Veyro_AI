@@ -1,26 +1,55 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowRight, ArrowUp, FileText, Loader2, Mic, Paperclip, Square, X } from "lucide-react";
+import {
+  ArrowUp,
+  Check,
+  Copy,
+  FileText,
+  Loader2,
+  Mic,
+  Paperclip,
+  Pencil,
+  Square,
+  X,
+} from "lucide-react";
 import {
   extractApiError,
   getVoiceLanguages,
   sendAgentChat,
+  truncateConversation,
   uploadResumeFile,
 } from "../api/veyroApi";
 import { startLiveDictation } from "../voice/liveDictation";
 import { JobResults } from "./JobCard";
+import ThinkingPill from "./ThinkingPill";
 import Markdown from "./Markdown";
 import VoiceMeter from "./VoiceMeter";
 import { toAssistantMessage } from "../chatMessages";
 
 const MAX_RECORDING_MS = 180000; // the backend also caps one dictation at 3 minutes
-const JOB_WORDS = /\b(jobs?|roles?|openings?|vacanc|intern|hiring|positions?|apply)\b/i;
 
-const SUGGESTIONS = [
-  "Find jobs that match my resume",
-  "Python developer jobs in Bengaluru",
-  "Customer support jobs using my Tamil and Malayalam",
-  "Show my applications",
-]
+/** "Copy" that turns into "Copied" for a moment. */
+function CopyText({ text, className = "" }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(text);
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1500);
+        } catch {
+          // Clipboard blocked; the text can still be selected by hand.
+        }
+      }}
+      className={`inline-flex items-center gap-1 rounded-control px-1.5 py-0.5 text-label text-ink-secondary transition-colors duration-150 hover:text-ink ${className}`}
+      aria-label="Copy message"
+    >
+      {copied ? <Check size={12} strokeWidth={1.5} /> : <Copy size={12} strokeWidth={1.5} />}
+      {copied ? "Copied" : "Copy"}
+    </button>
+  );
+}
 
 export default function AgentChatPanel({
   conversationId,
@@ -33,8 +62,10 @@ export default function AgentChatPanel({
   onOpenSettings,
 }) {
   const [input, setInput] = useState("");
+  // Editing an earlier prompt: which message, and its new text.
+  const [editIndex, setEditIndex] = useState(null);
+  const [editText, setEditText] = useState("");
   const [loading, setLoading] = useState(false);
-  const [loadingText, setLoadingText] = useState("");
   const [notice, setNotice] = useState("");
   const [uploading, setUploading] = useState(false);
   const [attached, setAttached] = useState(null);
@@ -234,6 +265,23 @@ export default function AgentChatPanel({
     dictationRef.current.stop();
   }
 
+  /** Replace an earlier prompt: drop it and everything after it, then send the new text. */
+  async function resendEdited(index) {
+    const text = editText.trim();
+    if (!text || loading) return;
+    setEditIndex(null);
+    if (conversationId) {
+      const keep = messages.slice(0, index).filter((m) => !m.local).length;
+      try {
+        await truncateConversation(conversationId, keep);
+      } catch (error) {
+        setNotice(extractApiError(error, "Couldn't update the saved chat; the edit shows here only."));
+      }
+    }
+    setMessages((prev) => prev.slice(0, index));
+    handleSend(text);
+  }
+
   async function handleSend(text = input) {
     const question = text.trim();
     if (!question || loading) return;
@@ -249,11 +297,6 @@ export default function AgentChatPanel({
     dictationRef.current?.cancel();
     setAttached(null);
     setLoading(true);
-    setLoadingText(
-      JOB_WORDS.test(question)
-        ? "Searching job sites and scoring each job for you. This takes about 20 seconds..."
-        : "Thinking..."
-    );
     const language = spokenLanguage;
     setSpokenLanguage(null);
     const startedIn = conversationId;
@@ -289,6 +332,7 @@ export default function AgentChatPanel({
           role: "assistant",
           content: extractApiError(error, "I couldn't reach the Veyro backend. Is it running?"),
           success: false,
+          local: true,
         },
       ]);
     } finally {
@@ -303,58 +347,145 @@ export default function AgentChatPanel({
       ? "Finishing the last words..."
       : "Ask in any language, type or press the mic";
 
+  const empty = messages.length === 0;
+
+  const noticeBox = notice && (
+    <div className="mb-2 flex items-start justify-between gap-3 rounded-control border border-hairline bg-waiting-surface px-3 py-2 text-small text-on-waiting">
+      <span>
+        {notice}
+        {notice.includes("Settings") && (
+          <button type="button" onClick={onOpenSettings} className="ml-2 font-medium underline">
+            Open Settings
+          </button>
+        )}
+      </span>
+      <button type="button" onClick={() => setNotice("")} aria-label="Dismiss">
+        <X size={14} strokeWidth={1.5} />
+      </button>
+    </div>
+  );
+
+  const chip =
+    "prompt-chip inline-flex h-9 min-w-0 items-center gap-1.5 rounded-full border border-[#2e3038] bg-[#1b1c21] px-3.5 text-small font-semibold text-ink transition-colors duration-150 hover:border-[#3d4658] hover:bg-[#21232a] disabled:opacity-50";
+
+  // The prompt box: the same on the start screen and at the bottom of a chat.
+  // While a reply loads, a beam of blue light circles it (prompt-box is-loading).
+  const composer = (
+    <div
+      className={`prompt-box flex flex-col gap-3 rounded-[18px] border border-[#2a2b31] bg-[#141416] p-4 shadow-float transition-colors duration-150 focus-within:border-[#3b4a66] ${
+        loading ? "is-loading" : ""
+      }`}
+    >
+      {(attached || uploading) && (
+        <div className="inline-flex w-fit items-center gap-2 rounded-full border border-hairline bg-paper px-3 py-1">
+          <FileText size={14} strokeWidth={1.5} className="text-glow" />
+          <span className="font-mono text-label">{uploading ? "Uploading resume..." : attached}</span>
+          {!uploading && <span className="text-label text-ink-secondary">Saved as your resume</span>}
+        </div>
+      )}
+      <textarea
+        ref={textareaRef}
+        rows={empty ? 2 : 1}
+        value={input}
+        onChange={(e) => {
+          setInput(e.target.value);
+          dictationEditRef.current?.(e.target.value);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            handleSend();
+          }
+        }}
+        aria-label="Message"
+        placeholder={loading ? "Veyro is working on it…" : placeholder}
+        className="block max-h-[200px] w-full resize-none bg-transparent px-1 text-[15px] outline-none placeholder:text-[#6f7179]"
+      />
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={uploading}
+            className="prompt-chip inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#2e3038] bg-[#1b1c21] text-ink-secondary transition-colors duration-150 hover:border-[#3d4658] hover:text-ink disabled:opacity-50"
+            aria-label="Attach resume (PDF)"
+            title="Attach resume (PDF)"
+          >
+            <Paperclip size={16} strokeWidth={1.75} />
+          </button>
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className={chip}
+            title={hasResume ? "Change resume" : "Attach your resume (PDF)"}
+          >
+            <FileText size={14} strokeWidth={1.75} className="shrink-0 text-glow" />
+            <span className="max-w-[180px] truncate">{hasResume ? resumeName || "Resume" : "Resume"}</span>
+          </button>
+          <button
+            type="button"
+            onClick={recording ? stopRecording : startRecording}
+            disabled={transcribing || (loading && !recording)}
+            title={recording ? "Stop dictating" : "Dictate in English or any Indian language"}
+            className={`${chip} ${recording ? "!border-rejected/60 !text-rejected" : ""}`}
+            aria-label={recording ? "Stop dictating" : "Dictate"}
+          >
+            {transcribing ? (
+              <Loader2 size={14} strokeWidth={1.75} className="animate-spin" />
+            ) : recording ? (
+              <Square size={13} strokeWidth={1.75} />
+            ) : (
+              <Mic size={14} strokeWidth={1.75} />
+            )}
+            {recording ? "Stop" : "Speak"}
+          </button>
+          {(recording || transcribing) && <VoiceMeter levelsRef={levelsRef} />}
+          <input ref={fileInputRef} type="file" accept=".pdf,application/pdf" onChange={handleUpload} className="hidden" />
+        </div>
+
+        <div className="flex shrink-0 items-center gap-3">
+          <span className="hidden text-label text-[#7b7e88] sm:inline">{loading ? "Working…" : "Enter to send"}</span>
+          <button
+            type="button"
+            onClick={() => handleSend()}
+            disabled={!input.trim() || loading}
+            className="send-ring inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#1c1d22] text-white transition-transform duration-150 hover:scale-105 disabled:text-[#7b7e88] disabled:hover:scale-100"
+            aria-label="Send"
+          >
+            {loading ? <Loader2 size={16} strokeWidth={2} className="animate-spin" /> : <ArrowUp size={16} strokeWidth={2} />}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  if (empty) {
+    return (
+      <div className="horizon-sky relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div className="horizon-arc" aria-hidden="true" />
+        {/* Heading and prompt box together, in the middle of the screen. */}
+        <section className="relative z-10 flex flex-1 flex-col items-center justify-center overflow-y-auto px-6 pb-[10vh] pt-6">
+          <h1 className="text-center text-[42px] font-medium leading-[1.08] tracking-[-0.04em] sm:text-[58px]">
+            Find your next <span className="text-gradient-blue">opportunity</span>
+          </h1>
+          <p className="mt-4 max-w-[600px] text-center text-[17px] leading-relaxed text-ink-secondary">
+            Live jobs from across India, matched to your resume and ready to apply in one click. Just ask, in any
+            language.
+          </p>
+          <div className="mt-9 w-full max-w-[680px]">
+            {noticeBox}
+            {composer}
+          </div>
+        </section>
+      </div>
+    );
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <section className="flex-1 overflow-y-auto">
-        <div className="w-full max-w-[760px] px-6 py-8">
-          {messages.length === 0 ? (
-            <div className="flex flex-col gap-6 pt-6">
-              <div className="flex flex-col gap-1">
-                <h1 className="font-display text-display">What are you looking for?</h1>
-                <p className="text-ink-secondary">
-                  Ask in English, Hindi, Tamil, Malayalam or any Indian language. Veyro searches live job
-                  sites and scores each job against your resume.
-                </p>
-              </div>
-              <div className="flex flex-col border-t border-hairline">
-                {SUGGESTIONS.map((text) => (
-                  <button
-                    key={text}
-                    type="button"
-                    onClick={() => handleSend(text)}
-                    className="flex w-full items-center justify-between gap-4 border-b border-hairline px-2 py-4 text-left transition-colors duration-150 hover:bg-surface-subtle"
-                  >
-                    <span>{text}</span>
-                    <ArrowRight size={16} strokeWidth={1.5} className="shrink-0 text-ink-secondary" />
-                  </button>
-                ))}
-              </div>
-              <p className="flex flex-wrap items-center gap-1 px-2 font-mono text-label text-ink-secondary">
-                {hasResume ? (
-                  <>
-                    <span>Resume: {resumeName || "saved"}</span>
-                    <span>·</span>
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="font-sans font-medium text-primary hover:underline"
-                    >
-                      Change
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="font-sans font-medium text-primary hover:underline"
-                  >
-                    Attach your resume (PDF) to get scored matches
-                  </button>
-                )}
-              </p>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-6">
+        <div className="mx-auto w-full max-w-[760px] px-6 pb-8 pt-16">
+          <div className="flex flex-col gap-6">
               {messages.map((message, index) =>
                 message.role === "user" ? (
                   <div key={index} className="flex flex-col items-end gap-1">
@@ -367,13 +498,70 @@ export default function AgentChatPanel({
                         </span>
                       </div>
                     )}
-                    <div className="max-w-[80%] whitespace-pre-wrap rounded-card border border-hairline bg-primary-tint px-4 py-2">
-                      {message.content}
-                    </div>
+                    {editIndex === index ? (
+                      <div className="flex w-full max-w-[80%] flex-col gap-2 rounded-card border border-primary bg-surface p-2">
+                        <textarea
+                          autoFocus
+                          value={editText}
+                          onChange={(e) => setEditText(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && !e.shiftKey) {
+                              e.preventDefault();
+                              resendEdited(index);
+                            }
+                            if (e.key === "Escape") setEditIndex(null);
+                          }}
+                          rows={Math.min(8, Math.max(2, editText.split("\n").length))}
+                          aria-label="Edit your message"
+                          className="w-full resize-none bg-transparent p-1 outline-none"
+                        />
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditIndex(null)}
+                            className="rounded-control px-3 py-1 text-small font-medium text-ink-secondary hover:text-ink"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => resendEdited(index)}
+                            disabled={!editText.trim() || loading}
+                            className="rounded-control border border-primary bg-primary px-3 py-1 text-small font-medium text-white hover:bg-primary-hover disabled:opacity-40"
+                          >
+                            Save & send
+                          </button>
+                        </div>
+                        <p className="px-1 text-label text-ink-secondary">The replies after this message will be replaced.</p>
+                      </div>
+                    ) : (
+                      <div className="group flex max-w-[80%] flex-col items-end gap-1">
+                        <div className="whitespace-pre-wrap rounded-card border border-hairline bg-primary-tint px-4 py-2">
+                          {message.content}
+                        </div>
+                        <div className="flex items-center gap-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover:opacity-100">
+                          <CopyText text={message.content} />
+                          {!loading && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditIndex(index);
+                                setEditText(message.content);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-control px-1.5 py-0.5 text-label text-ink-secondary hover:text-ink"
+                              aria-label="Edit this message"
+                            >
+                              <Pencil size={12} strokeWidth={1.5} /> Edit
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div key={index} className={message.success === false ? "text-rejected" : ""}>
                     <Markdown>{message.content}</Markdown>
+                    {message.content && <CopyText text={message.content} className="-ml-1.5 mt-1" />}
                     {message.translationError && (
                       <p className="mt-1 text-small text-on-waiting">Shown in English because translation failed.</p>
                     )}
@@ -384,120 +572,16 @@ export default function AgentChatPanel({
                 )
               )}
 
-              {loading && (
-                <div className="flex flex-col gap-2">
-                  <p className="text-small text-ink-secondary">{loadingText}</p>
-                  <div className="h-0.5 w-64 overflow-hidden rounded-full bg-hairline">
-                    <div className="h-full w-1/3 animate-[progress_1.4s_ease-in-out_infinite] bg-primary" />
-                  </div>
-                </div>
-              )}
+              {loading && <ThinkingPill />}
               <div ref={bottomRef} />
-            </div>
-          )}
+          </div>
         </div>
       </section>
 
-      <div className="w-full max-w-[760px] px-6 pb-4">
-        {notice && (
-          <div className="mb-2 flex items-start justify-between gap-3 rounded-control border border-hairline bg-waiting-surface px-3 py-2 text-small text-on-waiting">
-            <span>
-              {notice}
-              {notice.includes("Settings") && (
-                <button type="button" onClick={onOpenSettings} className="ml-2 font-medium underline">
-                  Open Settings
-                </button>
-              )}
-            </span>
-            <button type="button" onClick={() => setNotice("")} aria-label="Dismiss">
-              <X size={14} strokeWidth={1.5} />
-            </button>
-          </div>
-        )}
-
-        <div className="flex flex-col gap-2 rounded-card border border-hairline bg-surface p-2 transition-colors duration-150 focus-within:border-primary">
-          {(attached || uploading) && (
-            <div className="inline-flex w-fit items-center gap-2 rounded-control border border-hairline bg-paper px-2 py-1">
-              <FileText size={14} strokeWidth={1.5} className="text-primary" />
-              <span className="font-mono text-label">
-                {uploading ? "Uploading resume..." : attached}
-              </span>
-              {!uploading && <span className="text-label text-ink-secondary">Saved as your resume</span>}
-            </div>
-          )}
-          <textarea
-            ref={textareaRef}
-            rows={2}
-            value={input}
-            onChange={(e) => {
-              setInput(e.target.value);
-              dictationEditRef.current?.(e.target.value);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                handleSend();
-              }
-            }}
-            aria-label="Message"
-            placeholder={placeholder}
-            className="block max-h-[200px] w-full resize-none bg-transparent p-1 outline-none placeholder:text-ink-secondary"
-          />
-          <div className="flex items-center justify-between gap-2 border-t border-hairline pt-2">
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={uploading}
-              className="inline-flex items-center gap-1.5 rounded-control border border-hairline bg-paper px-2 py-1 text-label font-medium transition-colors duration-150 hover:bg-surface-subtle disabled:opacity-50"
-            >
-              <Paperclip size={14} strokeWidth={1.5} />
-              Attach resume (PDF)
-            </button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".pdf,application/pdf"
-              onChange={handleUpload}
-              className="hidden"
-            />
-
-            <div className="flex items-center gap-1.5">
-              {(recording || transcribing) && <VoiceMeter levelsRef={levelsRef} />}
-              <button
-                type="button"
-                onClick={recording ? stopRecording : startRecording}
-                disabled={transcribing || (loading && !recording)}
-                title={recording ? "Stop dictating" : "Dictate in English or any Indian language"}
-                className={`inline-flex h-8 w-8 items-center justify-center rounded-control border transition-colors duration-150 disabled:opacity-40 ${
-                  recording
-                    ? "border-rejected bg-rejected-surface text-rejected"
-                    : "border-hairline bg-surface text-ink-secondary hover:bg-surface-subtle hover:text-ink"
-                }`}
-                aria-label={recording ? "Stop dictating" : "Dictate"}
-              >
-                {transcribing ? (
-                  <Loader2 size={16} strokeWidth={1.5} className="animate-spin" />
-                ) : recording ? (
-                  <Square size={14} strokeWidth={1.5} />
-                ) : (
-                  <Mic size={16} strokeWidth={1.5} />
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSend()}
-                disabled={!input.trim() || loading}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-control border border-primary bg-primary text-white transition-colors duration-150 hover:bg-primary-hover disabled:opacity-40"
-                aria-label="Send"
-              >
-                <ArrowUp size={16} strokeWidth={1.5} />
-              </button>
-            </div>
-          </div>
-        </div>
-        <p className="mt-1.5 px-1 text-label text-ink-secondary">
-          Scores can be wrong. Check the job page before applying.
-        </p>
+      <div className="mx-auto w-full max-w-[760px] px-6 pb-4">
+        {noticeBox}
+        {composer}
+        <p className="mt-1.5 px-1 text-label text-ink-secondary">Scores can be wrong. Check the job page before applying.</p>
       </div>
     </div>
   );

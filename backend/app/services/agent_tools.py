@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import logging
 from typing import Any, Callable, Dict, List, Literal, Optional, Tuple
 
 from pydantic import BaseModel, Field, ValidationError
@@ -26,7 +27,8 @@ from app.services.interview_prep import generate_interview_prep
 from app.services.applications import list_applications
 from app.services.workspace import get_profile
 from app.services.job_analyzer import analyze_job_description
-from app.services.job_discovery import JobDiscoveryService
+from app.services.demo_data import demo_jobs_for_search
+from app.services.job_discovery import JobDiscoveryService, _record_to_schema
 from app.services.job_matcher import match_resume_to_job
 from app.services.job_recommender import JobRecommender
 from app.services.job_schemas import JobRecommendationsRequest
@@ -35,6 +37,8 @@ from app.services.resume_analyzer import analyze_resume_structured
 from app.services.retrieval_service import RetrievalService
 from app.services.roadmap_generator import generate_career_roadmap
 from app.services.skill_gap_analyzer import analyze_skill_gaps
+
+logger = logging.getLogger("veyro.agent_tools")
 
 
 class ResumeAnalysisArgs(BaseModel):
@@ -115,6 +119,8 @@ class AgentToolContext:
     default_job_description_id: Optional[int] = None
     default_job_description: Optional[str] = None
     use_rag: bool = True
+    # Jobs already shown earlier in this chat; a new search skips them.
+    exclude_job_urls: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -380,6 +386,9 @@ def _experience_for(job_type: str, level: Optional[str]) -> Optional[str]:
     return level
 
 
+SHOWN_JOBS = 10
+
+
 def _run_discover_jobs(
     ctx: AgentToolContext,
     args: DiscoverJobsArgs,
@@ -402,6 +411,7 @@ def _run_discover_jobs(
         job_type=args.job_type,
         extra_roles=titles[1:3],
         about_candidate=(args.about_me or "").strip() or None,
+        exclude_urls=list(ctx.exclude_job_urls),
         skills=list(args.skills or []),
         location=args.location or profile.location,
         work_mode=args.work_mode or profile.work_mode,
@@ -430,6 +440,20 @@ def _run_discover_jobs(
         f"Scanned {rec_resp.scanned_count} listing(s); {len(rec_resp.recommendations)} scored "
         f"{req.min_fit_score:g}/5 or higher, {len(rec_resp.skipped)} scored lower and were skipped."
     )
+    # Show up to SHOWN_JOBS: the best (4/5+) first, then the closest of the rest.
+    # Asking for more later brings new ones (jobs shown before are skipped).
+    rec_resp.recommendations = rec_resp.recommendations[:SHOWN_JOBS]
+    rec_resp.more_jobs = rec_resp.more_jobs[: max(0, SHOWN_JOBS - len(rec_resp.recommendations))]
+
+    # A few demo jobs, in their own section below the real ones, for trying the apply flow.
+    try:
+        words = " ".join(filter(None, [req.role, *req.extra_roles, req.about_candidate or "", *req.skills]))
+        rec_resp.demo_jobs = [
+            _record_to_schema(row)
+            for row in demo_jobs_for_search(ctx.db, words, job_type=None if args.job_type == "any" else args.job_type)
+        ]
+    except Exception as exc:  # demo data must never break a real search
+        logger.warning("Demo jobs skipped (%s).", type(exc).__name__)
     return rec_resp.model_dump(), summary, []
 
 
@@ -486,6 +510,40 @@ def describe_hidden(counts: Dict[str, int]) -> str:
     return "Left out " + str(sum(counts.values())) + " job(s): " + "; ".join(parts) + "."
 
 
+def summarize_job_results(data: Dict[str, Any]) -> str:
+    """A short, plain reply for a job search; the jobs themselves are shown as cards."""
+    recs = data.get("recommendations") or []
+    more = data.get("more_jobs") or []
+    scanned = data.get("scanned_count") or 0
+    threshold = data.get("min_fit_score") or 4
+    shown = len(recs) + len(more)
+    listings = f"{scanned} listing{'' if scanned == 1 else 's'}"
+    if not shown:
+        return (
+            f"I scanned {listings} but none fit well enough to show. "
+            "Try a wider location, different job titles, or a skill you'd like to use."
+        )
+
+    def describe(rec: Dict[str, Any]) -> str:
+        job = rec.get("job") or {}
+        where = f" at {job['company']}" if job.get("company") else ""
+        reason = (rec.get("fit_summary") or "").strip().rstrip(".")
+        return f"{job.get('title', 'the first job')}{where}" + (
+            f": {reason[0].lower() + reason[1:]}." if reason else "."
+        )
+
+    parts = [f"I scanned {listings} and picked {shown} for you."]
+    if recs:
+        parts.append(
+            f"{len(recs)} {'is' if len(recs) == 1 else 'are'} worth applying to ({threshold:g}/5 or more). "
+            f"The best match is {describe(recs[0])}"
+        )
+    else:
+        parts.append(f"None scored {threshold:g}/5 or more. The closest is {describe(more[0])}")
+    parts.append("Press Apply on a job to send your application, or ask me for more jobs.")
+    return " ".join(parts)
+
+
 def format_job_results(data: Dict[str, Any], *, limit: int = 10) -> str:
     """Render discover_jobs output as a short plain-text list with links.
 
@@ -515,6 +573,12 @@ def format_job_results(data: Dict[str, Any], *, limit: int = 10) -> str:
         )
     if not recs:
         lines.append("No listings matched from the searchable job sources.")
+    demo = data.get("demo_jobs") or []
+    if demo:
+        lines.append(
+            f"{len(demo)} DEMO job(s) (sample data, not real openings) are shown in a separate "
+            "'Demo jobs' section; do not count or recommend them as real jobs."
+        )
     more = data.get("more_jobs") or []
     if more:
         below = sum(1 for j in more if (j.get("fit_score") or 0) < (data.get("min_fit_score") or 4))

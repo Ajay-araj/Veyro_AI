@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from "react";
-import { Menu } from "lucide-react";
 import {
   deleteConversation,
   getConversation,
@@ -19,15 +18,16 @@ import MessagesDrawer from "./components/MessagesDrawer";
 import SupportModal from "./components/SupportModal";
 import SettingsModal from "./components/SettingsModal";
 import Sidebar from "./components/Sidebar";
+import SidebarToggle from "./components/SidebarToggle";
+import VeyroLogo from "./components/VeyroLogo";
 
 /**
  * Veyro is one chat with a history sidebar. Job search, scoring and the apply
  * kit all happen in the chat; Settings holds the profile, resumes and keys.
  */
 export default function App({ user = null }) {
-  const [sidebarOpen, setSidebarOpen] = useState(() =>
-    typeof window !== "undefined" ? window.innerWidth >= 1024 : true
-  );
+  // The sidebar starts closed; the menu button at the top left opens it.
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [conversations, setConversations] = useState([]);
   const [conversationId, setConversationId] = useState(null);
   const [messages, setMessages] = useState([]);
@@ -182,26 +182,24 @@ export default function App({ user = null }) {
         user={user}
       />
 
-      <main className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-11 shrink-0 items-center gap-2 border-b border-hairline px-4">
-          {!sidebarOpen && (
-            <button
-              type="button"
-              onClick={() => setSidebarOpen(true)}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-control text-ink-secondary hover:bg-surface-subtle hover:text-ink"
-              aria-label="Show sidebar"
-              title="Show sidebar"
-            >
-              <Menu size={16} strokeWidth={1.5} />
-            </button>
-          )}
-          <span className="truncate text-small font-medium">
-            {conversations.find((c) => c.id === conversationId)?.title || "New chat"}
-          </span>
-        </header>
+      <main className="relative flex min-w-0 flex-1 flex-col">
+        {/* No top bar: with the sidebar closed, just its button and the name float at the top left. */}
+        {!sidebarOpen && (
+          <div className="absolute left-3 top-3 z-20 flex items-center gap-2.5">
+            <SidebarToggle open={false} onClick={() => setSidebarOpen(true)} />
+            <span className="flex items-center gap-2">
+              <VeyroLogo size={20} />
+              <span className="text-[16px] font-semibold tracking-[-0.02em] text-white">Veyro AI</span>
+            </span>
+          </div>
+        )}
 
         {(aiWarning || loadError) && (
-          <div className="border-b border-hairline bg-waiting-surface px-4 py-2 text-small text-on-waiting">
+          <div
+            className={`relative z-10 mx-4 rounded-[10px] border border-[#4a3a17] bg-waiting-surface px-4 py-2 text-small text-on-waiting ${
+              sidebarOpen ? "mt-3" : "mt-14"
+            }`}
+          >
             {loadError || aiWarning}
           </div>
         )}
