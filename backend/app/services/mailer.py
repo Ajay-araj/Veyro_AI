@@ -50,6 +50,7 @@ def send_email(
     reply_to: Optional[str] = None,
     cc: Optional[str] = None,
     attachment_path: Optional[Path] = None,
+    attachment_bytes: Optional[bytes] = None,
     attachment_name: Optional[str] = None,
 ) -> bool:
     """Send a plain-text email (optionally with one PDF attached). True if Gmail accepted it."""
@@ -64,12 +65,15 @@ def send_email(
     if cc and cc.strip().lower() != to.strip().lower():
         msg["Cc"] = cc.strip()
     msg.set_content(body)
-    if attachment_path is not None:
+    data = attachment_bytes if attachment_bytes is not None else (
+        attachment_path.read_bytes() if attachment_path is not None else None
+    )
+    if data is not None:
         msg.add_attachment(
-            attachment_path.read_bytes(),
+            data,
             maintype="application",
             subtype="pdf",
-            filename=attachment_name or attachment_path.name,
+            filename=attachment_name or (attachment_path.name if attachment_path else "Resume.pdf"),
         )
     try:
         host = env_value("SMTP_HOST") or "smtp.gmail.com"

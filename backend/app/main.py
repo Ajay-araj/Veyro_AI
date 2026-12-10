@@ -66,6 +66,18 @@ def _demo_reply_loop(stop: threading.Event) -> None:
             db.close()
 
 
+def _allowed_origins() -> list:
+    """Local dev addresses plus FRONTEND_ORIGINS (comma-separated, e.g. the Vercel URL)."""
+    extra = [o.strip().rstrip("/") for o in os.getenv("FRONTEND_ORIGINS", "").split(",") if o.strip()]
+    return [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:4173",
+        "http://127.0.0.1:4173",
+        *extra,
+    ]
+
+
 def create_app(rag_service: Optional[RAGService] = None) -> FastAPI:
     """Construct and configure the VEYRO AI FastAPI application."""
     resolved_rag_service = rag_service if rag_service is not None else RAGService()
@@ -99,12 +111,7 @@ def create_app(rag_service: Optional[RAGService] = None) -> FastAPI:
     application.add_middleware(ClientInfoMiddleware)
     application.add_middleware(
         CORSMiddleware,
-        allow_origins=[
-            "http://localhost:5173",
-            "http://127.0.0.1:5173",
-            "http://localhost:4173",
-            "http://127.0.0.1:4173",
-        ],
+        allow_origins=_allowed_origins(),
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],

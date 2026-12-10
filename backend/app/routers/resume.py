@@ -7,7 +7,8 @@ from typing import List, Optional
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
+from urllib.parse import quote
 from sqlalchemy.orm import Session
 
 from app.database import BASE_DIR, get_db
@@ -120,6 +121,7 @@ def upload_resume(
         filename=original_name,
         stored_filename=target_path.name,
         extracted_text=extracted_text,
+        file_data=content,
     )
     db.add(record)
     db.commit()
@@ -182,17 +184,35 @@ def delete_resume(
     )
 
 
+def resume_pdf_bytes(record: Optional[Resume], uploads_dir: Path = UPLOADS_DIR) -> Optional[bytes]:
+    """The resume's original PDF: from the database, or from uploads/ for older rows."""
+    if record is None:
+        return None
+    if record.file_data:
+        return bytes(record.file_data)
+    if record.stored_filename:
+        path = uploads_dir / Path(record.stored_filename).name
+        if path.is_file():
+            return path.read_bytes()
+    return None
+
+
 @router.get("/resumes/{resume_id}/file")
-def resume_file(resume_id: int, db: Session = Depends(get_db)) -> FileResponse:
+def resume_file(resume_id: int, db: Session = Depends(get_db)) -> Response:
     """The original uploaded PDF, to attach to an application email."""
     record = db.query(Resume).filter(Resume.id == resume_id).first()
-    path = UPLOADS_DIR / Path(record.stored_filename).name if record and record.stored_filename else None
-    if path is None or not path.is_file():
+    data = resume_pdf_bytes(record)
+    if data is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="The original PDF of this resume isn't stored. Upload it again to attach it.",
         )
-    return FileResponse(path, media_type="application/pdf", filename=record.filename)
+    safe_name = quote(record.filename or "Resume.pdf")
+    return Response(
+        content=data,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{safe_name}"},
+    )
 
 
 @router.get("/resumes", response_model=List[ResumeSummary])

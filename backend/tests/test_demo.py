@@ -352,3 +352,21 @@ class TestSendApplicationEmail(unittest.TestCase):
         self.assertEqual(sent["from_name"], "Ananya Iyer via Veyro")
         self.assertEqual(apps[0]["applied_via"], "email")
         self.assertTrue(apps[0]["is_demo"] and apps[0]["reply_due_at"])  # demo company replies later
+
+
+class TestResumePdfInDatabase(unittest.TestCase):
+    def test_pdf_comes_from_the_database_when_the_disk_copy_is_gone(self):
+        import tempfile
+        from pathlib import Path as _P
+
+        from app.models import Resume
+        from app.routers.resume import resume_pdf_bytes
+
+        empty_uploads = _P(tempfile.mkdtemp())  # like a fresh server: nothing on disk
+        stored = Resume(filename="cv.pdf", stored_filename="gone.pdf", extracted_text="x", file_data=b"%PDF-1.4 db")
+        self.assertEqual(resume_pdf_bytes(stored, empty_uploads), b"%PDF-1.4 db")
+        # Older rows without file_data still work while the disk file exists.
+        (empty_uploads / "old.pdf").write_bytes(b"%PDF-1.4 disk")
+        old = Resume(filename="old.pdf", stored_filename="old.pdf", extracted_text="x")
+        self.assertEqual(resume_pdf_bytes(old, empty_uploads), b"%PDF-1.4 disk")
+        self.assertIsNone(resume_pdf_bytes(Resume(filename="x.pdf", extracted_text="x"), empty_uploads))

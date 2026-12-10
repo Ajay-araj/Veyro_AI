@@ -2,7 +2,7 @@
 
 import json
 
-from sqlalchemy import Boolean, Column, ForeignKey, Integer, String, Text, UniqueConstraint, false
+from sqlalchemy import Boolean, Column, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint, false
 from sqlalchemy.orm import declared_attr
 from sqlalchemy.types import TypeDecorator, UserDefinedType
 
@@ -54,6 +54,9 @@ class Resume(OwnedMixin, Base):
     # NULL for rows created before this column existed.
     stored_filename = Column(String(255), nullable=True)
     extracted_text = Column(Text, nullable=False)
+    # The original PDF, so it can be attached to applications on any server
+    # (hosted servers lose files written to disk when they restart).
+    file_data = Column(LargeBinary, nullable=True)
 
 
 class JobDescription(OwnedMixin, Base):

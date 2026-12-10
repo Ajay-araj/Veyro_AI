@@ -32,7 +32,7 @@ from app.services import mailer
 from app.services.career_tools_common import resolve_resume_input
 from app.services.job_discovery import JobDiscoveryService
 from app.models import InboxMessage, Resume, User
-from app.routers.resume import UPLOADS_DIR
+from app.routers.resume import UPLOADS_DIR, resume_pdf_bytes
 
 
 class SendApplicationRequest(BaseModel):
@@ -126,11 +126,7 @@ def send_email(payload: SendApplicationRequest, db: Session = Depends(get_db)) -
         resume = db.query(Resume).filter(Resume.id == payload.resume_id).first()
     if resume is None:
         resume = db.query(Resume).order_by(Resume.id.desc()).first()
-    pdf: Optional[Path] = None
-    if resume is not None and resume.stored_filename:
-        candidate = UPLOADS_DIR / Path(resume.stored_filename).name
-        if candidate.is_file():
-            pdf = candidate
+    pdf = resume_pdf_bytes(resume, UPLOADS_DIR)
 
     sender = (user.name if user and user.name else None) or (user_email.split("@")[0] if user_email else "A Veyro user")
     sent = mailer.send_email(
@@ -140,7 +136,7 @@ def send_email(payload: SendApplicationRequest, db: Session = Depends(get_db)) -
         from_name=f"{sender} via Veyro",
         reply_to=user_email,
         cc=user_email,
-        attachment_path=pdf,
+        attachment_bytes=pdf,
         attachment_name=resume.filename if (pdf and resume) else None,
     )
     if not sent:

@@ -1,0 +1,71 @@
+# Render blueprint for the Veyro AI backend (FastAPI).
+# In Render: New + > Blueprint > pick this repository. Then fill in the
+# secret values marked "sync: false" in the service's Environment tab.
+services:
+  - type: web
+    name: veyro-backend
+    runtime: python
+    rootDir: backend
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    # One worker: the rate limit and the demo-reply timer live in the process.
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.14.0"
+      # The deployed frontend address(es), comma-separated, e.g. https://veyro-ai.vercel.app
+      - key: FRONTEND_ORIGINS
+        sync: false
+      # Database (Supabase transaction pooler) and sign-in
+      - key: DATABASE_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: OWNER_EMAIL
+        sync: false
+      # AI
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: AI_PRIMARY_PROVIDER
+        value: groq
+      - key: AI_FALLBACK_PROVIDER
+        value: gemini
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-120b
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      # Voice
+      - key: SARVAM_API_KEY
+        sync: false
+      # Job feeds
+      - key: JSEARCH_API_KEY
+        sync: false
+      - key: JOBSPIPE_API_KEY
+        sync: false
+      - key: ADZUNA_APP_ID
+        sync: false
+      - key: ADZUNA_APP_KEY
+        sync: false
+      - key: ADZUNA_COUNTRY
+        value: in
+      - key: JOOBLE_API_KEY
+        sync: false
+      - key: CAREERJET_API_KEY
+        sync: false
+      # Email from Veyro's Gmail (app password)
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: SUPPORT_EMAIL
+        sync: false
+      - key: DEMO_COMPANY_EMAIL
+        sync: false
+      # Production: don't show the agent's internal reasoning
+      - key: AGENT_EXPOSE_THOUGHTS
+        value: "false"
