@@ -1,13 +1,41 @@
 # Veyro AI
 
-An AI career navigator for students and freshers. Upload a PDF resume, then use
-chat, the career agent and the tools to analyse it, match it against job
-descriptions, find skill gaps, plan a learning roadmap and prepare for
-interviews. Job discovery searches Remotive, Arbeitnow and (with keys) Adzuna,
-and gives search links for LinkedIn and Naukri.
+A job-search assistant for students and early-career job seekers in India. You
+chat with Veyro in English, Hindi, Tamil, Malayalam or another Indian language,
+typed or spoken. It finds live jobs, scores each one against your resume, writes
+your application letter and sends the application by email with your resume
+attached.
 
-- `backend/`: FastAPI with SQLite (`veyro_memory.db`) locally or Postgres (Supabase) hosted. Resume search uses Gemini embeddings stored in the same database (pgvector on Postgres).
-- `frontend/`: React + Vite
+## What it does
+
+- **Chat in any language.** Live dictation shows your words as you speak (Sarvam
+  AI), in each language's own script. Replies come back in the language you used.
+- **Live job search.** Veyro turns what you ask for into job titles and searches
+  JSearch (Google for Jobs: LinkedIn, Naukri, Indeed and company sites),
+  Jobspipe, Adzuna, Careerjet, Jooble and Remotive. It skips internships unless
+  you ask for them.
+- **Scored results.** Each job gets a 1–5 fit score with short reasons (role,
+  skills, experience, salary). You see up to 10 jobs at a time; "show me more"
+  brings new ones, never repeats.
+- **Apply in one click.** Veyro writes a short application letter you can edit,
+  then sends it with your resume PDF from Veyro's Gmail. The company's reply goes
+  to your own email, and you get a copy. Users who allow Gmail access get a draft
+  in their own Gmail instead.
+- **Applications and Messages.** Track every application (Applied and Saved for
+  later). Company replies, interview invites and support messages land in
+  Messages.
+- **Demo mode.** 16 sample jobs (marked DEMO, amber) for presenting the app.
+  Apply to one and the "company" replies about 30 seconds later, by email and in
+  Messages, with an interview date, time and place when you're selected.
+- **Accounts.** Google sign-in (Supabase). Each person's resumes, chats and
+  applications are private to their account.
+
+## Tech
+
+- `backend/`: FastAPI, SQLAlchemy and Alembic. SQLite locally, Postgres
+  (Supabase) with pgvector when hosted. AI: Groq (`openai/gpt-oss-120b`) with
+  Gemini as backup; Gemini embeddings for resume search.
+- `frontend/`: React, Vite and Tailwind CSS v4. Dark theme, Geist font.
 
 ## Setup
 
@@ -22,16 +50,13 @@ venv\Scripts\python -m pip install -r requirements.txt
 copy .env.example .env
 ```
 
-Open `backend/.env` and add at least one AI key:
+Open `backend/.env` and add at least:
 
-- `GROQ_API_KEY`, from console.groq.com (primary provider)
-- `GEMINI_API_KEY`, from aistudio.google.com (fallback provider)
-
-With only one key the app uses that provider. With both, Gemini answers when
-Groq is down, rate-limited or the Groq model has been retired.
-
-`GEMINI_API_KEY` is also used for embeddings (resume search), so set it even
-if Groq is your main provider.
+- `GROQ_API_KEY` (console.groq.com) and `GEMINI_API_KEY` (aistudio.google.com).
+  Gemini is also used for resume search, so set it even if Groq is your main
+  model.
+- At least one job feed key (see the table below). Without one, only Remotive
+  (remote jobs) is searched.
 
 Start the API on http://127.0.0.1:8000:
 
@@ -39,102 +64,113 @@ Start the API on http://127.0.0.1:8000:
 venv\Scripts\python -m uvicorn app.main:app --reload
 ```
 
-Run a single worker. SQLite and the in-memory rate limit are per process.
+Run a single worker: the rate limit and the demo-reply timer live in the process.
 
 ### Frontend
 
 ```powershell
 cd frontend
 npm install
+copy .env.example .env
 npm run dev
 ```
 
-Then open http://localhost:5173. To point it at another API address, set
-`VITE_API_BASE_URL` in `frontend/.env`. Anything in a `VITE_` variable is
-bundled into the browser, so never put a key there.
+Then open http://localhost:5173.
+
+`frontend/.env` holds `VITE_API_BASE_URL` (default `http://127.0.0.1:8000`) and
+the Supabase settings for sign-in. Anything in a `VITE_` variable is sent to the
+browser: only the Supabase **publishable** key belongs there, never a secret key.
+Leave the Supabase settings empty to run without sign-in as a single local user.
 
 ## Settings (`backend/.env`)
+
+**AI**
 
 | Setting | Default | What it does |
 |---|---|---|
 | `GROQ_API_KEY`, `GEMINI_API_KEY` | none | AI provider keys |
-| `GROQ_MODEL` | `openai/gpt-oss-120b` | Groq model. Check Groq's deprecations page if Groq calls start failing. |
-| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Gemini model |
-| `AI_PRIMARY_PROVIDER`, `AI_FALLBACK_PROVIDER` | `groq`, `gemini` | Which provider is tried first |
+| `AI_PRIMARY_PROVIDER`, `AI_FALLBACK_PROVIDER` | `groq`, `gemini` | Which provider is tried first. Transient errors are retried once before switching. |
+| `GROQ_MODEL` | `openai/gpt-oss-120b` | Check Groq's deprecations page if Groq calls start failing. |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | |
 | `AI_TIMEOUT_SECONDS` | `30` | Timeout for one AI call |
-| `ADZUNA_APP_ID`, `ADZUNA_APP_KEY`, `ADZUNA_COUNTRY` | off, off, `in` | Adzuna job feed. It's the only feed with Indian listings, so set it if your users are in India. |
-| `RAG_CHUNK_SIZE`, `RAG_CHUNK_OVERLAP` | `600`, `150` | Characters per indexed chunk |
-| `DATABASE_URL` | local SQLite | Postgres connection string, e.g. from Supabase. Empty means `backend/veyro_memory.db`. |
-| `EMBEDDING_MODEL` | `gemini-embedding-001` | Gemini model used to embed resume chunks (768 dimensions) |
-| `RAG_TOP_K`, `RAG_MIN_RELEVANCE` | `5`, model's own (`0.6` for Gemini) | How many chunks a search returns, and the lowest score kept |
-| `RAG_SYNC_ON_STARTUP` | `true` | On startup, index rows missing from the index and remove chunks whose row is gone |
-| `RATE_LIMIT_PER_MINUTE` | `20` | AI requests allowed per IP per minute; `0` turns it off |
-| `AGENT_TIME_BUDGET_SECONDS` | `60` | The agent stops and reports after this long |
-| `AGENT_EXPOSE_THOUGHTS` | `true` | Show the agent's reasoning in the UI. Set `false` in production. |
-| `MAX_RESUME_MB`, `MAX_RESUME_PAGES` | `5`, `10` | Upload limits |
-| `JOB_MAX_AGE_DAYS` | `30` | Older job listings are hidden and deleted |
+| `AGENT_TIME_BUDGET_SECONDS` | `90` | The assistant stops and summarises after this long |
 
-Changing `EMBEDDING_MODEL` means re-indexing everything (use force, below).
+**Job feeds** (each is optional; more keys mean more jobs)
+
+| Setting | Default | What it does |
+|---|---|---|
+| `JSEARCH_API_KEY` | off | JSearch (OpenWeb Ninja or RapidAPI key): LinkedIn, Naukri, Indeed and company sites |
+| `JSEARCH_PAGES` | `2` | Pages of 10 jobs per search; each page may use one request of your quota |
+| `JOBSPIPE_API_KEY` | off | Jobspipe (jobspipe.dev): LinkedIn and Indeed postings. One credit per job returned. |
+| `JOBSPIPE_PAGE_SIZE` | `20` | Jobs per job-title search |
+| `ADZUNA_APP_ID`, `ADZUNA_APP_KEY`, `ADZUNA_COUNTRY` | off, off, `in` | Adzuna |
+| `CAREERJET_API_KEY`, `CAREERJET_LOCALE` | off, `en_IN` | Careerjet. Your server's public IP must be added in the Careerjet publisher account, or every search is refused. |
+| `JOOBLE_API_KEY` | off | Jooble. Its links open Jooble's page, so its jobs only fill gaps. |
+| `JOB_MAX_AGE_DAYS` | `30` | Older listings are hidden and deleted |
+
+**Voice, email and sign-in**
+
+| Setting | Default | What it does |
+|---|---|---|
+| `SARVAM_API_KEY` | off | Live dictation, language detection and translation (Sarvam AI) |
+| `SMTP_USER`, `SMTP_PASSWORD` | off | The Gmail account that sends applications, demo replies and support emails. `SMTP_PASSWORD` is a Google **app password** (needs 2-Step Verification on that account). |
+| `SUPPORT_EMAIL`, `DEMO_COMPANY_EMAIL` | `SMTP_USER` | Where support requests go, and the demo companies' inbox |
+| `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | off | Turns on Google sign-in |
+| `OWNER_EMAIL` | none | The first time this person signs in, they take over the data created before sign-in existed |
+
+**Storage and search**
+
+| Setting | Default | What it does |
+|---|---|---|
+| `DATABASE_URL` | local SQLite | Postgres connection string (e.g. Supabase transaction pooler, port 6543). Empty means `backend/veyro_memory.db`. |
+| `EMBEDDING_MODEL` | `gemini-embedding-001` | Embeds resume chunks (768 dimensions). Changing it means re-indexing. |
+| `RAG_CHUNK_SIZE`, `RAG_CHUNK_OVERLAP` | `600`, `150` | Characters per indexed chunk |
+| `RAG_TOP_K`, `RAG_MIN_RELEVANCE` | `5`, model's own (`0.6` for Gemini) | Chunks a search returns, and the lowest score kept |
+| `RAG_SYNC_ON_STARTUP` | `true` | Repair the index on startup |
+| `RATE_LIMIT_PER_MINUTE` | `20` | AI requests per IP per minute; `0` turns it off |
+| `MAX_RESUME_MB`, `MAX_RESUME_PAGES` | `5`, `10` | Upload limits |
+
+`backend/.env` is git-ignored. Never commit it.
+
+## Google sign-in and Gmail
+
+1. In Google Cloud, create an OAuth client (Web) and add Supabase's callback URL.
+   In Supabase, turn on the Google provider with that client's ID and secret.
+2. Set `SUPABASE_URL` and the publishable key in `backend/.env`, and the same two
+   values (`VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`) in
+   `frontend/.env`.
+
+Sign-in asks only for name and email, so every Google account can use Veyro.
+
+Sending an application doesn't need any Gmail permission: Veyro sends it from
+its own Gmail (`SMTP_*`). Creating drafts in a user's **own** Gmail is optional
+and needs:
+
+- the Gmail API enabled in the same Google Cloud project;
+- the `gmail.compose` scope added under Google Auth Platform → Data access;
+- each user listed under **Test users**, up to 100, while the app is in testing.
+
+Opening that to everyone requires Google's verification, which for Gmail scopes
+includes a paid security assessment.
 
 ## Moving to Supabase
 
-1. In Supabase, open your project's **Connect** dialog and copy the Postgres
-   connection string (the transaction pooler on port 6543 works).
-2. Put it in `backend/.env` as `DATABASE_URL=...`.
-3. Copy your local data across (it refuses if the target already has data):
+1. Copy the Postgres connection string from your project's **Connect** dialog into
+   `DATABASE_URL`.
+2. Copy your local data across (it refuses if the target already has data):
 
 ```powershell
 venv\Scripts\python scripts\copy_sqlite_to_postgres.py
 ```
 
-Starting the backend with `DATABASE_URL` set creates the tables and enables
-pgvector automatically. Every table holding personal data has a `user_id`;
-until sign-in is added, everything belongs to the built-in local user (id 1).
+Starting the backend with `DATABASE_URL` set creates the tables and turns on
+pgvector.
 
-## Indexing
-
-New resumes are indexed when you upload them, and new memories when they are
-saved. To rebuild the index, for example after changing `RAG_CHUNK_SIZE`, use
-**Index resumes** in the Knowledge panel with force, or:
-
-```powershell
-curl.exe -X POST "http://127.0.0.1:8000/rag/index/resumes?force=true"
-```
-
-## Tests
-
-```powershell
-cd backend
-venv\Scripts\python -m unittest tests/test_phase1.py tests/test_phase2.py tests/test_phase3.py tests/test_phase4.py tests/test_phase5.py tests/test_audit_fixes.py
-```
-
-The tests use mocked AI providers and temporary databases, so they need no keys.
-They do need `backend/sample_resume.pdf`, which is git-ignored because it holds
-a real person's details. Replace it with a made-up resume before sharing the
-repository.
-
-`backend/scripts/` holds manual scripts that call the real providers (for
-example `venv\Scripts\python -m scripts.try_extractor` from `backend/`). They
-are not part of the test suite.
-
-## Before real users
-
-- **Data use:** check the current data-use terms of the Groq and Gemini free
-  tiers. Free tiers may let the provider use prompts, which here include
-  resumes, to improve their products.
-- **Accounts:** there is no login, and every user shares one database and
-  index. Add authentication and per-user data before deploying for more than
-  one person.
-- **Personal data:** resumes are personal data. India's DPDP Act applies once
-  real users sign up. Users can delete a resume (file, text and index entries)
-  from the Resume Dashboard.
-- **Licence:** PyMuPDF is AGPL. That's fine for a college project. A hosted
-  product must either release its source or buy a commercial licence.
 ## Database migrations
 
-The schema is managed with Alembic (`backend/migrations/`). The server runs
-`alembic upgrade head` on startup. Before it changes a database that already
-has data, it saves a copy as `veyro_memory.db.bak-<timestamp>`.
+The schema is managed with Alembic (`backend/migrations/`) and upgraded on
+startup. On SQLite, a copy of the database is saved first as
+`veyro_memory.db.bak-<timestamp>`.
 
 After changing `app/models.py`, create and review a migration from `backend/`:
 
@@ -142,9 +178,34 @@ After changing `app/models.py`, create and review a migration from `backend/`:
 venv\Scripts\python -m alembic revision --autogenerate -m "describe the change"
 ```
 
-Read the generated file before using it. SQLite can't change a column's type in
-place: Alembic rebuilds the table and casts the data, which can lose values. See
-`0002_datetime_columns.py` for the safe pattern (new column, copy, drop, rename).
+SQLite can't change a column's type in place. See `0002_datetime_columns.py` for
+the safe pattern (new column, copy, drop, rename).
 
-Dates are stored as UTC `DateTime` columns. The API still returns them as ISO
-8601 strings.
+## Tests
+
+```powershell
+cd backend
+venv\Scripts\python -m unittest discover -s tests -t .
+```
+
+The tests use mocked AI providers, job feeds and email, and temporary
+databases, so they need no keys and never send real email. Some need
+`backend/sample_resume.pdf`, which is git-ignored because it holds a real
+person's details; use a made-up resume when sharing the repository.
+
+The frontend has no test suite; check it with `npx oxlint src` and
+`npm run build` in `frontend/`.
+
+## Before real users
+
+- **Data use:** check the data-use terms of the Groq and Gemini free tiers. Free
+  tiers may let the provider use prompts, which here include resumes.
+- **Personal data:** resumes are personal data, and India's DPDP Act applies once
+  real users sign up. Users can delete a resume (file, text and index entries)
+  in Settings → Resumes.
+- **Email sending:** applications go out from one Gmail account. Normal Gmail
+  allows about 500 emails a day; use a proper sending service for more.
+- **Job feeds:** each feed has its own terms. Careerjet, for example, forbids
+  building a separate job database from its data; check them before going public.
+- **Licence:** PyMuPDF is AGPL. That's fine for a college project. A hosted
+  product must release its source or buy a commercial licence.
