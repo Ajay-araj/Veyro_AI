@@ -5,6 +5,8 @@ services:
   - type: web
     name: veyro-backend
     runtime: python
+    # Same region as the Supabase database (ap-southeast-1), for fast queries.
+    region: singapore
     rootDir: backend
     plan: free
     buildCommand: pip install -r requirements.txt
@@ -57,7 +59,14 @@ services:
         sync: false
       - key: CAREERJET_API_KEY
         sync: false
-      # Email from Veyro's Gmail (app password)
+      # Email from Veyro's Gmail. Render's free plan blocks SMTP, so set the
+      # Gmail API values (see backend/scripts/gmail_token.py).
+      - key: GMAIL_CLIENT_ID
+        sync: false
+      - key: GMAIL_CLIENT_SECRET
+        sync: false
+      - key: GMAIL_REFRESH_TOKEN
+        sync: false
       - key: SMTP_USER
         sync: false
       - key: SMTP_PASSWORD
