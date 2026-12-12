@@ -147,10 +147,16 @@ export default function Sidebar({
       >
         <div className="flex flex-col gap-4 p-4 pb-3">
           <div className="flex items-center justify-between px-1">
-            <span className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onNewChat}
+              title="Home"
+              aria-label="Veyro AI home"
+              className="flex items-center gap-2 rounded-[8px] transition-opacity duration-150 hover:opacity-85"
+            >
               <VeyroLogo size={22} />
               <span className="text-[17px] font-semibold leading-none tracking-[-0.02em] text-white">Veyro AI</span>
-            </span>
+            </button>
             <SidebarToggle open onClick={onClose} />
           </div>
 

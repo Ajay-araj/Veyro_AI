@@ -187,10 +187,16 @@ export default function App({ user = null }) {
         {!sidebarOpen && (
           <div className="absolute left-3 top-3 z-20 flex items-center gap-2.5">
             <SidebarToggle open={false} onClick={() => setSidebarOpen(true)} />
-            <span className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={newChat}
+              title="Home"
+              aria-label="Veyro AI home"
+              className="flex items-center gap-2 rounded-[8px] transition-opacity duration-150 hover:opacity-85"
+            >
               <VeyroLogo size={20} />
               <span className="text-[16px] font-semibold tracking-[-0.02em] text-white">Veyro AI</span>
-            </span>
+            </button>
           </div>
         )}
 
