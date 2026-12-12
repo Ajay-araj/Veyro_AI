@@ -308,3 +308,28 @@ class TestJobsVersusInternships(unittest.TestCase):
         self.assertIsNone(_experience_for("job", "intern"))
         self.assertEqual(_experience_for("internship", "intern"), "intern")
         self.assertEqual(_experience_for("job", "fresher"), "fresher")
+
+
+class TestBatchedSave(unittest.TestCase):
+    def test_saves_in_one_go_without_duplicates(self):
+        engine = create_engine("sqlite://")
+        Base.metadata.create_all(bind=engine)
+        db = bind_user(sessionmaker(bind=engine)(), 1)
+        service = JobDiscoveryService(sources=[])
+        a = _listing("Support Executive", "jsearch", 1)
+        same_job_other_board = a.model_copy(update={"source_url": "https://other.example/x", "source_name": "jooble"})
+        b = _listing("Translator", "jsearch", 2)
+
+        first = service._persist_listings(db, [a, same_job_other_board, b])
+        self.assertEqual(len(first), 3)
+        self.assertEqual(first[0].id, first[1].id)  # same title+company -> one stored job
+        self.assertNotEqual(first[0].id, first[2].id)
+        self.assertTrue(all(j.id for j in first))
+
+        updated = a.model_copy(update={"description": "New text"})
+        again = service._persist_listings(db, [updated, b])
+        self.assertEqual([j.id for j in again], [first[0].id, first[2].id])  # updated, not duplicated
+        self.assertEqual(again[0].description, "New text")
+        from app.models import DiscoveredJob
+        self.assertEqual(db.query(DiscoveredJob).count(), 2)
+        db.close()

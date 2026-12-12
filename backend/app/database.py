@@ -52,7 +52,9 @@ else:
         pool_size=5,
         max_overflow=5,
         # Supabase's transaction pooler (port 6543) can't keep prepared statements.
-        connect_args={"prepare_threshold": None},
+        # connect_timeout: fail with a clear error instead of hanging forever when
+        # the database can't be reached (a wrong DATABASE_URL, a blocked network).
+        connect_args={"prepare_threshold": None, "connect_timeout": 15},
     )
 
 
@@ -108,9 +110,20 @@ def run_migrations() -> None:
 
     config = _alembic_config()
     head = ScriptDirectory.from_config(config).get_current_head()
-    with engine.connect() as conn:
-        current = MigrationContext.configure(conn).get_current_revision()
-        has_tables = bool(inspect(conn).get_table_names())
+    where = "local SQLite" if IS_SQLITE else f"Postgres at {engine.url.host}:{engine.url.port}"
+    logger.info("Connecting to the database (%s)...", where)
+    try:
+        with engine.connect() as conn:
+            current = MigrationContext.configure(conn).get_current_revision()
+            has_tables = bool(inspect(conn).get_table_names())
+    except Exception as exc:
+        logger.error(
+            "Could not connect to the database (%s): %s. Check DATABASE_URL.",
+            where,
+            str(exc).splitlines()[0] if str(exc) else type(exc).__name__,
+        )
+        raise
+    logger.info("Database connected (schema version %s).", current or "none")
 
     if current == head:
         return

@@ -260,68 +260,59 @@ class JobDiscoveryService:
         db: Session,
         listings: List[NormalizedJobListing],
     ) -> List[NormalizedJobListing]:
-        """Upsert deduplicated listings into discovered_jobs and attach SQLite IDs."""
-        persisted: List[NormalizedJobListing] = []
+        """Upsert deduplicated listings into discovered_jobs and attach their IDs.
+
+        Done in a few batched queries (one lookup by link, one by title+company,
+        one save) rather than several round trips per listing: with a hosted
+        database far from the server, per-listing trips made searches slow.
+        """
+        if not listings:
+            return []
+        urls = {item.source_url.strip() for item in listings}
+        keys = {_compute_dedupe_key(item.title, item.company) for item in listings}
+        by_url = {
+            row.source_url: row
+            for row in db.query(DiscoveredJob).filter(DiscoveredJob.source_url.in_(urls)).all()
+        }
+        by_key: Dict[str, DiscoveredJob] = {}
+        for row in db.query(DiscoveredJob).filter(DiscoveredJob.dedupe_key.in_(keys)).all():
+            by_key.setdefault(row.dedupe_key, row)
+
+        rows: List[DiscoveredJob] = []
         for item in listings:
             norm_url = item.source_url.strip()
             dedupe_key = _compute_dedupe_key(item.title, item.company)
-
-            existing = (
-                db.query(DiscoveredJob)
-                .filter(DiscoveredJob.source_url == norm_url)
-                .first()
-            )
+            existing = by_url.get(norm_url)
             if existing is None:
                 # Same title and company from another job board: keep the
                 # listing already stored instead of saving a duplicate.
-                same_job = (
-                    db.query(DiscoveredJob)
-                    .filter(DiscoveredJob.dedupe_key == dedupe_key)
-                    .first()
-                )
+                same_job = by_key.get(dedupe_key)
                 if same_job is not None:
-                    persisted.append(_record_to_schema(same_job))
+                    rows.append(same_job)
                     continue
-            if existing is not None:
-                existing.title = item.title
-                existing.company = item.company
-                existing.location = item.location
-                existing.work_mode = item.work_mode
-                existing.experience_required = item.experience_requirements
-                existing.required_skills_json = json.dumps(item.required_skills)
-                existing.description = item.description
-                existing.posted_at = _parse_iso(item.posted_date)
-                existing.retrieved_at = _parse_iso(item.retrieved_at) or datetime.now(timezone.utc)
-                existing.salary_min = item.salary_min
-                existing.salary_max = item.salary_max
-                existing.salary_currency = item.salary_currency
-                db.commit()
-                db.refresh(existing)
-                persisted.append(_record_to_schema(existing))
-                continue
+            record = existing
+            if record is None:
+                record = DiscoveredJob(source=item.source_name, source_url=norm_url, dedupe_key=dedupe_key)
+                db.add(record)
+                by_url[norm_url] = record
+                by_key.setdefault(dedupe_key, record)
+            record.title = item.title
+            record.company = item.company
+            record.location = item.location
+            record.work_mode = item.work_mode
+            record.experience_required = item.experience_requirements
+            record.required_skills_json = json.dumps(item.required_skills)
+            record.description = item.description
+            record.posted_at = _parse_iso(item.posted_date)
+            record.retrieved_at = _parse_iso(item.retrieved_at) or datetime.now(timezone.utc)
+            record.salary_min = item.salary_min
+            record.salary_max = item.salary_max
+            record.salary_currency = item.salary_currency
+            rows.append(record)
 
-            record = DiscoveredJob(
-                source=item.source_name,
-                source_url=norm_url,
-                dedupe_key=dedupe_key,
-                title=item.title,
-                company=item.company,
-                location=item.location,
-                work_mode=item.work_mode,
-                experience_required=item.experience_requirements,
-                required_skills_json=json.dumps(item.required_skills),
-                description=item.description,
-                posted_at=_parse_iso(item.posted_date),
-                retrieved_at=_parse_iso(item.retrieved_at) or datetime.now(timezone.utc),
-                salary_min=item.salary_min,
-                salary_max=item.salary_max,
-                salary_currency=item.salary_currency,
-            )
-            db.add(record)
-            db.commit()
-            db.refresh(record)
-            persisted.append(_record_to_schema(record))
-
+        db.flush()  # assigns IDs to the new rows
+        persisted = [_record_to_schema(row) for row in rows]  # read before commit expires them
+        db.commit()
         return persisted
 
     @staticmethod
