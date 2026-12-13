@@ -36,6 +36,7 @@ from app.services.job_schemas import (
     SkippedJob,
 )
 from app.services.retrieval_service import RetrievalService
+from app.services.role_match import SIMILAR, TITLE, role_relevance, searchable_roles
 
 logger = logging.getLogger("veyro.job_recommender")
 
@@ -88,6 +89,10 @@ def _deterministic_skill_match(
             role_ratio = matched_tokens / len(role_tokens)
 
     overall = round(max(0.0, min(100.0, (0.75 * skill_ratio + 0.25 * role_ratio) * 100.0)), 1)
+    if not cand_canon and preferred_role and preferred_role.strip():
+        # No skills to compare: the title decides, up to 3/5 (only the AI,
+        # which reads the whole listing, can call a job worth applying to).
+        overall = round(role_ratio * 50.0, 1)
     breakdown = MatchScoreBreakdown(
         required_skills_score=round(skill_ratio * 100.0, 1),
         preferred_skills_score=0.0,
@@ -110,6 +115,8 @@ def _deterministic_skill_match(
         )
     elif matching:
         reason = f"The listing mentions your skills: {', '.join(matching[:5])}."
+    elif not cand_canon and preferred_role and role_ratio > 0:
+        reason = f"Matches your search for {preferred_role.strip()}."
     else:
         reason = "The listing names no clear core skills; read the description."
 
@@ -214,8 +221,17 @@ class JobRecommender:
             job for job in search_resp.jobs
             if job.source_url.strip().rstrip("/").lower() not in excluded
         ]
+        already_shown = len(search_resp.jobs) - len(jobs)
+        searched_roles = (
+            searchable_roles([request.role or "", *request.extra_roles])
+            if request.require_role_match
+            else []
+        )
         if not jobs:
             return JobRecommendationsResponse(
+                searched_roles=searched_roles,
+                searched_location=request.location,
+                already_shown=already_shown,
                 resume_id=resume_id,
                 filename=filename,
                 candidate_skills=candidate_skills,
@@ -226,8 +242,15 @@ class JobRecommender:
             )
 
         # Pre-rank deterministically so AI matching evaluates the most promising jobs first
+        # With no skills to compare, the closest of the searched titles sets the score.
+        titles = [request.role]
+        if searched_roles and not candidate_skills:
+            titles = searched_roles
         scored = [
-            _deterministic_skill_match(job, candidate_skills, preferred_role=request.role)
+            max(
+                (_deterministic_skill_match(job, candidate_skills, preferred_role=t) for t in titles),
+                key=lambda item: item.match_score,
+            )
             for job in jobs
         ]
         hidden: Dict[str, int] = {}
@@ -253,7 +276,16 @@ class JobRecommender:
                 else:
                     kept.append(item)
             scored = kept
-        pre_ranked = sorted(scored, key=lambda item: item.match_score, reverse=True)
+        relevance = {
+            id(item): role_relevance(searched_roles, item.job.title, item.job.description)
+            if searched_roles
+            else TITLE
+            for item in scored
+        }
+        # Jobs titled as searched come first, so the AI scores those first.
+        pre_ranked = sorted(
+            scored, key=lambda item: (relevance[id(item)], item.match_score), reverse=True
+        )
 
         recommendations: List[JobRecommendationItem] = []
         used_provider: Optional[str] = None
@@ -303,12 +335,27 @@ class JobRecommender:
 
             recommendations.append(base_item)
 
-        recommendations.sort(key=lambda item: item.match_score, reverse=True)
+        if not searched_roles:
+            recommendations.sort(key=lambda item: item.match_score, reverse=True)
 
         skipped: List[SkippedJob] = []
         if request.fit_scoring and not request.use_ai_matching:
             preferences = _preferences_text(request)
-            score_fit(ai_service, resume_text, preferences, recommendations)
+            score_fit(ai_service, resume_text, preferences, recommendations, searched_roles)
+            if searched_roles:
+                # Feeds pad thin results with unrelated jobs. The AI's answer decides;
+                # a job it didn't judge stays only if its title names the work (or,
+                # when the AI judged none of them, if it is in the same line of work).
+                judged = any(item.role_match is not None for item in recommendations)
+                enough = TITLE if judged else SIMILAR
+                on_topic = [
+                    item for item in recommendations
+                    if (item.role_match if item.role_match is not None else relevance[id(item)] >= enough)
+                ]
+                dropped = len(recommendations) - len(on_topic)
+                if dropped:
+                    hidden["not_relevant"] = dropped
+                recommendations = on_topic
             recommendations.sort(
                 key=lambda item: (item.fit_score or 0.0, item.match_score), reverse=True
             )
@@ -333,6 +380,9 @@ class JobRecommender:
             model=used_model,
             hidden_counts=hidden,
             scanned_count=len(jobs),
+            searched_roles=searched_roles,
+            searched_location=request.location,
+            already_shown=already_shown,
             min_fit_score=request.min_fit_score if request.fit_scoring else None,
             skipped=(skipped + filtered_out)[:40],
         )

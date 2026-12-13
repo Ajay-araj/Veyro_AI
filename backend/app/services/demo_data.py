@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import random
 import re
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Sequence
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import update
@@ -235,17 +235,30 @@ _WORD = re.compile(r"[a-z]+")
 
 
 def demo_jobs_for_search(
-    db: Session, search_words: str, job_type: Optional[str] = None, limit: int = 3
+    db: Session,
+    search_words: str,
+    job_type: Optional[str] = None,
+    limit: int = 3,
+    roles: Sequence[str] = (),
 ) -> List[DiscoveredJob]:
     """The demo jobs closest to what the person searched for, for a 'Demo jobs' section.
 
     job_type "job" leaves demo internships out, "internship" keeps only them.
+    With roles (the job titles searched for), only demo jobs for that work are
+    returned. When nothing matches the list is empty: never unrelated jobs.
     """
     from app.services.job_schemas import classify_employment
+    from app.services.role_match import TITLE, role_relevance, searchable_roles
 
     rows = ensure_demo_jobs(db)
     if job_type in ("job", "internship"):
         rows = [r for r in rows if classify_employment(r.title, r.description) == job_type]
+    roles = searchable_roles(roles)
+    if roles:
+        rows = [
+            r for r in rows
+            if role_relevance(roles, f"{r.title} {r.required_skills_json}") == TITLE
+        ]
     wanted = {w for w in _WORD.findall((search_words or "").lower()) if len(w) > 2}
 
     def overlap(row: DiscoveredJob) -> int:
@@ -253,9 +266,7 @@ def demo_jobs_for_search(
         return len(wanted & words)
 
     ranked = sorted(enumerate(rows), key=lambda pair: (-overlap(pair[1]), pair[0]))
-    matching = [row for _, row in ranked if overlap(row) > 0]
-    # Only demo jobs that match the search; a few general ones if none do.
-    return (matching or [row for _, row in ranked])[:limit]
+    return [row for _, row in ranked if roles or overlap(row) > 0][:limit]
 
 
 def schedule_reply(record: JobApplication) -> None:

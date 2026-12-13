@@ -27,11 +27,13 @@ from app.services.interview_prep import generate_interview_prep
 from app.services.applications import list_applications
 from app.services.workspace import get_profile
 from app.services.job_analyzer import analyze_job_description
+from app.services.core_skills import candidate_domain, domain_of_title, domains_compatible
 from app.services.demo_data import demo_jobs_for_search
 from app.services.job_discovery import JobDiscoveryService, _record_to_schema
 from app.services.job_matcher import match_resume_to_job
 from app.services.job_recommender import JobRecommender
 from app.services.job_schemas import JobRecommendationsRequest
+from app.services.job_sources import extract_known_skills_from_text
 from app.services.rag_service import VALID_SOURCE_TYPES
 from app.services.resume_analyzer import analyze_resume_structured
 from app.services.retrieval_service import RetrievalService
@@ -389,6 +391,23 @@ def _experience_for(job_type: str, level: Optional[str]) -> Optional[str]:
 SHOWN_JOBS = 10
 
 
+def _resume_fits(ctx: AgentToolContext, resume_id: Optional[int], titles: List[str]) -> bool:
+    """True if any searched title is in the resume's own field.
+
+    A title whose field isn't recognised (hotel, shipping, chef...) counts as
+    other work, so those jobs are never judged by the resume's tech skills.
+    """
+    if resume_id is None:
+        return True
+    resume = ctx.db.query(Resume).filter(Resume.id == resume_id).first()
+    skills = extract_known_skills_from_text(resume.extracted_text or "") if resume else []
+    resume_field = candidate_domain(None, skills)
+    if resume_field is None:
+        return False
+    fields = [domain_of_title(title) for title in titles]
+    return any(f is not None and domains_compatible(resume_field, f) for f in fields)
+
+
 def _run_discover_jobs(
     ctx: AgentToolContext,
     args: DiscoverJobsArgs,
@@ -406,6 +425,11 @@ def _run_discover_jobs(
         cleaned = (title or "").strip()
         if cleaned and cleaned.lower() not in {t.lower() for t in titles}:
             titles.append(cleaned[:255])
+    # Work in another field than the resume (a developer asking for hotel jobs):
+    # the resume's skills and the profile's expected pay must not filter it out.
+    use_resume = args.match_with_resume and (not titles or _resume_fits(ctx, eff_resume_id, titles))
+    if titles and not use_resume:
+        profile_salary = None
     req = JobRecommendationsRequest(
         role=titles[0] if titles else profile.target_role,
         job_type=args.job_type,
@@ -416,7 +440,7 @@ def _run_discover_jobs(
         location=args.location or profile.location,
         work_mode=args.work_mode or profile.work_mode,
         experience_level=_experience_for(args.job_type, args.experience_level or profile.experience_level),
-        resume_id=eff_resume_id if args.match_with_resume else None,
+        resume_id=eff_resume_id if use_resume else None,
         min_salary=args.min_salary or profile_salary,
         limit=args.limit,
         # No per-job AI match (too slow). Instead the AI scores the jobs out of 5
@@ -425,7 +449,8 @@ def _run_discover_jobs(
         fit_scoring=True,
         # Filtering by the resume's core skills only makes sense when the
         # search is about the resume; otherwise the AI score decides.
-        strict_match=args.match_with_resume,
+        strict_match=use_resume,
+        require_role_match=True,
     )
     recommender = JobRecommender(
         discovery_service=ctx.job_discovery_service or JobDiscoveryService()
@@ -450,7 +475,8 @@ def _run_discover_jobs(
         words = " ".join(filter(None, [req.role, *req.extra_roles, req.about_candidate or "", *req.skills]))
         rec_resp.demo_jobs = [
             _record_to_schema(row)
-            for row in demo_jobs_for_search(ctx.db, words, job_type=None if args.job_type == "any" else args.job_type)
+            for row in demo_jobs_for_search(ctx.db, words, job_type=None if args.job_type == "any" else args.job_type,
+                                            roles=[r for r in [req.role, *req.extra_roles] if r])
         ]
     except Exception as exc:  # demo data must never break a real search
         logger.warning("Demo jobs skipped (%s).", type(exc).__name__)
@@ -499,7 +525,30 @@ _HIDDEN_LABELS = {
     "off_domain": "in a different field",
     "missing_core": "missing 2 or more core skills",
     "no_overlap": "with no overlap with your skills",
+    "not_relevant": "not the kind of work you asked for",
 }
+
+
+def _no_jobs_reply(data: Dict[str, Any]) -> str:
+    """An honest reply when nothing matched the work that was searched for."""
+    what = data["searched_roles"][0]
+    what = what if what.lower().endswith(("job", "jobs")) else f"{what} jobs"
+    place = f" in {data['searched_location']}" if data.get("searched_location") else ""
+    statuses = data.get("source_statuses") or []
+    if statuses and not any(s.get("status") == "ok" for s in statuses):
+        return "Sorry, I couldn't reach the job sites just now. Please try again in a minute."
+    if data.get("already_shown"):
+        return (
+            f"Sorry, I have no more new {what}{place} right now. You've already seen the ones I found. "
+            "Try a different job title or a wider location."
+        )
+    reply = (
+        f"Sorry, we don't have any {what}{place} right now. I checked the job sites and won't show "
+        "you unrelated jobs instead. Try a similar job title or a wider location, or check back in a day or two."
+    )
+    if data.get("demo_jobs"):
+        reply += " The demo listing below is only a sample for trying out the apply steps."
+    return reply
 
 
 def describe_hidden(counts: Dict[str, int]) -> str:
@@ -518,6 +567,8 @@ def summarize_job_results(data: Dict[str, Any]) -> str:
     threshold = data.get("min_fit_score") or 4
     shown = len(recs) + len(more)
     listings = f"{scanned} listing{'' if scanned == 1 else 's'}"
+    if not shown and data.get("searched_roles"):
+        return _no_jobs_reply(data)
     if not shown:
         return (
             f"I scanned {listings} but none fit well enough to show. "

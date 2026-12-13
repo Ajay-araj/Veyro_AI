@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 from app.services.career_tools_common import generate_structured_json, untrusted
 from app.services.job_schemas import JobRecommendationItem
@@ -36,6 +36,14 @@ _SYSTEM_PROMPT = (
     "Return JSON only: {\"scores\": [{\"i\": <job index>, \"score\": <1-5>, "
     "\"role\": \"<5-12 words>\", \"skills\": \"<5-12 words>\", \"experience\": \"<5-12 words>\", "
     "\"salary\": \"<3-10 words>\", \"summary\": \"<one sentence: why apply or not>\"}]}"
+)
+
+# Added when the person searched for particular work, in any field.
+_ROLE_MATCH_RULE = (
+    "\nThe candidate searched for specific work. Also give every job \"match\": true if its "
+    "actual duties are that kind of work (close variants and other names for it count), or "
+    "false if it is different work that only shares a word. Judge \"match\" from the job alone, "
+    "never from the resume."
 )
 
 
@@ -71,15 +79,19 @@ def _score_batch(
     resume_text: str,
     preferences: str,
     batch: List[JobRecommendationItem],
+    searched_roles: Sequence[str] = (),
 ) -> Dict[int, Dict[str, Any]]:
     jobs_text = "\n\n".join(_job_line(i, item) for i, item in enumerate(batch))
     prompt = (
         f"Candidate resume:\n{resume_text[:_RESUME_CHARS] or '(not used for this search)'}\n\n"
         f"Candidate preferences:\n{preferences}\n\n"
+        + (f"Work searched for: {'; '.join(searched_roles)}\n\n" if searched_roles else "")
+        +
         f"Jobs:\n{untrusted(jobs_text)}\n\n"
         f"Score all {len(batch)} jobs and return JSON only."
     )
-    data, _ = generate_structured_json(ai_service, prompt=prompt, system_instruction=_SYSTEM_PROMPT)
+    system = _SYSTEM_PROMPT + (_ROLE_MATCH_RULE if searched_roles else "")
+    data, _ = generate_structured_json(ai_service, prompt=prompt, system_instruction=system)
     out: Dict[int, Dict[str, Any]] = {}
     for entry in data.get("scores") or []:
         if not isinstance(entry, dict):
@@ -100,6 +112,7 @@ def score_fit(
     resume_text: Optional[str],
     preferences: str,
     items: List[JobRecommendationItem],
+    searched_roles: Sequence[str] = (),
 ) -> bool:
     """Set fit_score, fit_reasons and fit_summary on each item, in place.
 
@@ -111,7 +124,7 @@ def score_fit(
         item.fit_summary = item.recommendation_reason
     if ai_service is None or not items:
         return False
-    if not (resume_text or "").strip() and "In their own words:" not in preferences:
+    if not (resume_text or "").strip() and not searched_roles and "In their own words:" not in preferences:
         return False  # nothing to judge the candidate by
 
     top = items[:MAX_SCORED]
@@ -119,7 +132,7 @@ def score_fit(
 
     def run(batch: List[JobRecommendationItem]) -> Dict[int, Dict[str, Any]]:
         try:
-            return _score_batch(ai_service, resume_text or "", preferences, batch)
+            return _score_batch(ai_service, resume_text or "", preferences, batch, searched_roles)
         except Exception as exc:  # one failed batch keeps its deterministic scores
             logger.warning("Fit scoring batch failed (%s).", type(exc).__name__)
             return {}
@@ -137,5 +150,7 @@ def score_fit(
                 }
                 item.fit_summary = str(entry.get("summary") or "").strip() or item.recommendation_reason
                 item.scoring_method = "ai_fit_score"
+                if isinstance(entry.get("match"), bool):
+                    item.role_match = entry["match"]
                 used_ai = True
     return used_ai

@@ -112,6 +112,8 @@ class JobRecommendationsRequest(JobSearchRequest):
     about_candidate: Optional[str] = Field(default=None, max_length=2000)
     # Listings to leave out (already shown to the person in this chat).
     exclude_urls: List[str] = Field(default_factory=list)
+    # Show only jobs that are the kind of work searched for (role, extra_roles).
+    require_role_match: bool = False
 
 
 class JobRecommendationItem(BaseModel):
@@ -129,6 +131,8 @@ class JobRecommendationItem(BaseModel):
     fit_score: Optional[float] = None
     fit_reasons: Dict[str, str] = Field(default_factory=dict)
     fit_summary: Optional[str] = None
+    # The AI's answer to "is this the kind of work searched for?"; None if not asked.
+    role_match: Optional[bool] = None
 
 
 class SkippedJob(BaseModel):
@@ -157,6 +161,10 @@ class JobRecommendationsResponse(BaseModel):
     hidden_counts: Dict[str, int] = Field(default_factory=dict)
     # Listings fetched from the feeds, before any filtering.
     scanned_count: int = 0
+    # What was searched for, and how many results this chat had already shown.
+    searched_roles: List[str] = Field(default_factory=list)
+    searched_location: Optional[str] = None
+    already_shown: int = 0
     min_fit_score: Optional[float] = None
     skipped: List[SkippedJob] = Field(default_factory=list)
     # Every other job found, scored, below the main cards (lower scores included).
