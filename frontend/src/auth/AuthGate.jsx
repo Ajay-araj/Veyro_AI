@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
+import VeyroLogo from "../components/VeyroLogo";
 import { authEnabled, signInWithGoogle, supabase } from "./supabase";
 
 /**
@@ -48,8 +49,8 @@ export default function AuthGate({ children }) {
         <section className="horizon-sky relative hidden flex-col justify-between overflow-hidden border-r border-hairline p-12 text-ink md:flex">
           <FlowLines />
           <div className="relative z-10 flex items-center gap-3">
-            <VeyroMark />
-            <span className="text-lg font-semibold tracking-tight">Veyro</span>
+            <VeyroLogo size={30} />
+            <span className="text-lg font-semibold tracking-tight">Veyro AI</span>
           </div>
           <div className="relative z-10 max-w-xl">
             <p className="font-serif text-[40px] leading-[1.2]">
@@ -69,8 +70,8 @@ export default function AuthGate({ children }) {
         <section className="flex flex-col justify-center bg-paper px-8 py-16 sm:px-16 md:bg-surface">
           <div className="mx-auto flex w-full max-w-[480px] flex-col">
             <div className="mb-10 flex items-center gap-3 md:hidden">
-              <VeyroMark inverted />
-              <span className="text-lg font-semibold tracking-tight">Veyro</span>
+              <VeyroLogo size={30} />
+              <span className="text-lg font-semibold tracking-tight">Veyro AI</span>
             </div>
             <h1 className="font-serif text-[56px] leading-[1.05] tracking-[-0.01em] sm:text-[64px]">Sign in or join.</h1>
             <p className="mt-4 text-[17px] leading-relaxed text-ink-secondary">
@@ -99,16 +100,6 @@ export default function AuthGate({ children }) {
         </section>
       </div>
     </main>
-  );
-}
-
-/** Veyro's mark: a V cut from a square. */
-function VeyroMark({ inverted = false }) {
-  return (
-    <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
-      <rect width="26" height="26" rx="5" fill={inverted ? "#2563EB" : "#F3F4F6"} />
-      <path d="M7 7.5h3.2L13 15.6l2.8-8.1H19l-4.6 11h-2.8L7 7.5z" fill={inverted ? "#F3F4F6" : "#2563EB"} />
-    </svg>
   );
 }
 
