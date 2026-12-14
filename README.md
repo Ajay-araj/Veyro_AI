@@ -1,5 +1,10 @@
 # Veyro AI
 
+**Live site: [veyroai.vercel.app](https://veyroai.vercel.app)** (sign in with Google)
+
+> The backend runs on a free plan that sleeps when nobody is using it, so the
+> first request after a quiet spell can take about a minute.
+
 A job-search assistant for students and early-career job seekers in India. You
 chat with Veyro in English, Hindi, Tamil, Malayalam or another Indian language,
 typed or spoken. It finds live jobs, scores each one against your resume, writes
@@ -14,6 +19,9 @@ attached.
   JSearch (Google for Jobs: LinkedIn, Naukri, Indeed and company sites),
   Jobspipe, Adzuna, Careerjet, Jooble and Remotive. It skips internships unless
   you ask for them.
+- **Every kind of work.** Not only tech: hotels, shipping, nursing, teaching,
+  driving, sales and more. Each listing is checked against what you asked for,
+  and if nothing matches, Veyro says so instead of showing unrelated jobs.
 - **Scored results.** Each job gets a 1–5 fit score with short reasons (role,
   skills, experience, salary). You see up to 10 jobs at a time; "show me more"
   brings new ones, never repeats.
@@ -21,10 +29,15 @@ attached.
   then sends it with your resume PDF from Veyro's Gmail. The company's reply goes
   to your own email, and you get a copy. Users who allow Gmail access get a draft
   in their own Gmail instead.
+- **Company email suggestions.** Veyro looks for the company's address in the
+  listing, then on its official website, and fills it in for you to check or
+  change. Unconfirmed addresses are only offered as suggestions. Many companies
+  publish no address; apply on the job page for those.
 - **Applications and Messages.** Track every application (Applied and Saved for
   later). Company replies, interview invites and support messages land in
   Messages.
-- **Demo mode.** 16 sample jobs (marked DEMO, amber) for presenting the app.
+- **Demo mode.** 28 sample jobs (marked DEMO, amber) for presenting the app, shown
+  only when they match the search.
   Apply to one and the "company" replies about 30 seconds later, by email and in
   Messages, with an interview date, time and place when you're selected.
 - **Accounts.** Google sign-in (Supabase). Each person's resumes, chats and
@@ -36,6 +49,7 @@ attached.
   (Supabase) with pgvector when hosted. AI: Groq (`openai/gpt-oss-120b`) with
   Gemini as backup; Gemini embeddings for resume search.
 - `frontend/`: React, Vite and Tailwind CSS v4. Dark theme, Geist font.
+- Hosting: Vercel (frontend), Render (backend) and Supabase (database, sign-in).
 
 ## Setup
 
@@ -114,6 +128,7 @@ Leave the Supabase settings empty to run without sign-in as a single local user.
 |---|---|---|
 | `SARVAM_API_KEY` | off | Live dictation, language detection and translation (Sarvam AI) |
 | `SMTP_USER`, `SMTP_PASSWORD` | off | The Gmail account that sends applications, demo replies and support emails. `SMTP_PASSWORD` is a Google **app password** (needs 2-Step Verification on that account). |
+| `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN` | off | Sends the same emails through the Gmail API instead, for hosts that block SMTP (see Deployment). Tried first; SMTP is the backup. Keep `SMTP_USER` set: it is the From address. |
 | `SUPPORT_EMAIL`, `DEMO_COMPANY_EMAIL` | `SMTP_USER` | Where support requests go, and the demo companies' inbox |
 | `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | off | Turns on Google sign-in |
 | `OWNER_EMAIL` | none | The first time this person signs in, they take over the data created before sign-in existed |
@@ -143,7 +158,7 @@ Leave the Supabase settings empty to run without sign-in as a single local user.
 Sign-in asks only for name and email, so every Google account can use Veyro.
 
 Sending an application doesn't need any Gmail permission: Veyro sends it from
-its own Gmail (`SMTP_*`). Creating drafts in a user's **own** Gmail is optional
+its own Gmail (`GMAIL_*` or `SMTP_*`). Creating drafts in a user's **own** Gmail is optional
 and needs:
 
 - the Gmail API enabled in the same Google Cloud project;
@@ -152,6 +167,37 @@ and needs:
 
 Opening that to everyone requires Google's verification, which for Gmail scopes
 includes a paid security assessment.
+
+## Deployment
+
+Both hosts redeploy by themselves after every push to `main`.
+
+**Backend (Render).** Create a Blueprint from `render.yaml`, or a Python web
+service with root directory `backend` and start command
+`uvicorn app.main:app --host 0.0.0.0 --port $PORT`. Add the settings above under
+Environment, plus `FRONTEND_ORIGINS` (the site's address, with no `/` at the end).
+Choose the region closest to your database.
+
+**Frontend (Vercel).** Set the root directory to `frontend` and add
+`VITE_API_BASE_URL` (the Render address), `VITE_SUPABASE_URL` and
+`VITE_SUPABASE_PUBLISHABLE_KEY`. Redeploy after changing any of them. In Supabase,
+add the site's address under Authentication → URL Configuration.
+
+**Email.** Render's free plan blocks SMTP, so use the Gmail API there:
+
+1. In Google Cloud, enable the Gmail API and create an OAuth client of type
+   **Desktop app**.
+2. Put its ID and secret in `backend/.env`, then run this from `backend/` and sign
+   in with the Gmail account that sends Veyro's emails:
+
+   ```powershell
+   venv\Scripts\python scripts\gmail_token.py
+   ```
+
+3. Add all three `GMAIL_*` values to `backend/.env` and to Render.
+
+While the Google app is in Testing mode, the refresh token expires after 7 days:
+run the script again, or publish the app.
 
 ## Moving to Supabase
 
