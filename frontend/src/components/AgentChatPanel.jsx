@@ -83,6 +83,7 @@ export default function AgentChatPanel({
   const stopTimerRef = useRef(null);
   const textareaRef = useRef(null);
   const bottomRef = useRef(null);
+  const lastQuestionRef = useRef(null);
   // The chat on screen now, to drop a late reply if the user moved to another chat.
   const activeConversationRef = useRef(conversationId);
   useEffect(() => {
@@ -102,7 +103,13 @@ export default function AgentChatPanel({
   }, []);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    // While working, show the progress at the bottom. Once the answer is in, start
+    // at the question, so the first (best) jobs are on screen and the rest is below.
+    if (loading || !lastQuestionRef.current) {
+      bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    } else {
+      lastQuestionRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
   }, [messages.length, loading]);
 
   // Live words changed the box while the person was editing earlier text:
@@ -124,6 +131,7 @@ export default function AgentChatPanel({
 
   const resumeId = profile?.default_resume_id || resumes[0]?.id || null;
   const hasResume = resumes.length > 0;
+  const lastQuestionIndex = messages.findLastIndex((m) => m.role === "user");
 
   async function handleUpload(event) {
     const file = event.target.files?.[0];
@@ -488,7 +496,11 @@ export default function AgentChatPanel({
           <div className="flex flex-col gap-6">
               {messages.map((message, index) =>
                 message.role === "user" ? (
-                  <div key={index} className="flex flex-col items-end gap-1">
+                  <div
+                    key={index}
+                    ref={index === lastQuestionIndex ? lastQuestionRef : null}
+                    className="flex scroll-mt-16 flex-col items-end gap-1"
+                  >
                     {message.attachment && (
                       <div className="inline-flex max-w-[80%] items-center gap-2 rounded-control border border-hairline bg-surface px-2 py-1">
                         <FileText size={16} strokeWidth={1.5} className="shrink-0 text-primary" />

@@ -4,14 +4,6 @@
 // until they press Send in Gmail.
 import { forgetGmailToken, getGmailToken, getUserEmail } from "../auth/supabase";
 
-const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
-
-/** The first email address in a job's text, if it lists one. */
-export function findEmail(text) {
-  const match = (text || "").match(EMAIL_RE);
-  return match ? match[0] : "";
-}
-
 function bytesToBase64(bytes) {
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000) {

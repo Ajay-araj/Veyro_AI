@@ -149,11 +149,11 @@ class TestSearchAnyField(unittest.TestCase):
         self.assertIn("Work searched for: hotel management", ai.prompts[0])
 
     def test_says_sorry_instead_of_showing_random_jobs(self):
-        data, shown = self._search([_job("Python Developer"), _job("Java Developer")], role="shipping")
+        data, shown = self._search([_job("Python Developer"), _job("Java Developer")], role="lighthouse keeper")
         self.assertEqual(shown, [])
         self.assertEqual(data["demo_jobs"], [])
         reply = summarize_job_results(data)
-        self.assertIn("Sorry, we don't have any shipping jobs", reply)
+        self.assertIn("Sorry, we don't have any lighthouse keeper jobs", reply)
 
     def test_job_sites_down_is_not_reported_as_no_jobs(self):
         data, _ = self._search([], feed_status="unavailable", role="shipping")
@@ -174,7 +174,30 @@ class TestSearchAnyField(unittest.TestCase):
     def test_demo_jobs_only_for_the_same_work(self):
         rows = demo_data.demo_jobs_for_search(self.db, "electrician", roles=["electrician"])
         self.assertEqual([r.title for r in rows], ["Electrician (Industrial & Building Maintenance)"])
-        self.assertEqual(demo_data.demo_jobs_for_search(self.db, "logistics", roles=["logistics"]), [])
+        self.assertEqual(demo_data.demo_jobs_for_search(self.db, "x", roles=["lighthouse keeper"]), [])
+
+    def test_demo_jobs_are_the_title_asked_for(self):
+        for role, title in [
+            ("python developer", "Python Developer"),
+            ("hotel management", "Hotel Management Executive"),
+            ("java developer", "Java Developer (Spring Boot)"),
+            ("nurse", "Staff Nurse"),
+            ("shipping", "Shipping & Logistics Executive"),
+            ("teacher", "School Teacher (Maths & Science)"),
+        ]:
+            rows = demo_data.demo_jobs_for_search(
+                self.db, role, job_type="job", roles=[role, "software engineer", "backend developer"]
+            )
+            self.assertEqual([r.title for r in rows], [title])
+        bpo = demo_data.demo_jobs_for_search(self.db, "bpo", job_type="job", roles=["bpo executive"])
+        self.assertTrue(bpo and all("BPO" in r.title for r in bpo))
+
+    def test_the_title_asked_for_comes_first(self):
+        _, shown = self._search(
+            [_job("Front Office Executive"), _job("Hotel Manager")],
+            roles=["hotel management", "front office executive"],
+        )
+        self.assertEqual(shown, ["Hotel Manager", "Front Office Executive"])
 
 
 if __name__ == "__main__":

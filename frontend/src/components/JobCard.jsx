@@ -1,14 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, ChevronRight, Copy, Loader2, Mail, Paperclip } from "lucide-react";
 import {
   extractApiError,
+  findCompanyContact,
   getResumeFile,
   recordApplication,
   sendApplicationEmail,
   writeApplicationLetter,
 } from "../api/veyroApi";
 import { authEnabled, connectGmail, getGmailToken } from "../auth/supabase";
-import { GmailApiDisabled, GmailNotConnected, createGmailDraft, findEmail, gmailComposeUrl } from "../mail/gmail";
+import { GmailApiDisabled, GmailNotConnected, createGmailDraft, gmailComposeUrl } from "../mail/gmail";
 
 const ICON = { size: 16, strokeWidth: 1.5 };
 const isDemoJob = (job) => job?.source_name === "demo";
@@ -205,6 +206,41 @@ function CopyButton({ text, label = "Copy" }) {
   );
 }
 
+/** Where the suggested email came from, and other addresses to pick from. */
+function ContactHint({ contact, to, onPick }) {
+  if (!contact) {
+    return (
+      <p className="flex items-center gap-1.5 text-small text-ink-secondary">
+        <Loader2 size={14} strokeWidth={1.5} className="animate-spin" /> Finding the company's email…
+      </p>
+    );
+  }
+  // Once changed, the note is about the suggestions, not the address typed in.
+  const changed = contact.email && to !== contact.email;
+  const text = changed ? "Suggested for this company:" : {
+    listing: "Found in the job listing.",
+    website: `Found on the company's website (${contact.website}). Check it's the right company.`,
+    guess: `${contact.website} doesn't list an email. These are common addresses we haven't confirmed, so the job page is safer:`,
+    none: "We couldn't find this company's email. Apply on the job page, or type the address if you know it.",
+  }[contact.source];
+  const others = [contact.email, ...(contact.suggestions || [])].filter((email) => email && email !== to);
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-small text-ink-secondary">
+      <span>{text}</span>
+      {others.map((email) => (
+        <button
+          key={email}
+          type="button"
+          onClick={() => onPick(email)}
+          className="rounded border border-hairline px-1.5 py-0.5 font-mono text-label text-ink hover:border-primary"
+        >
+          {email}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /**
  * Apply to one job: Veyro writes the application letter (editable) and gets the
  * resume PDF ready as soon as this opens, so "Apply by email" goes straight to
@@ -217,8 +253,10 @@ function ApplyKit({ job, resumeId }) {
   const [letter, setLetter] = useState("");
   const [resumeFile, setResumeFile] = useState(null); // { blob, filename } or null
   const [preparing, setPreparing] = useState(true);
-  const [to, setTo] = useState(() => findEmail(job.description));
-  const [editTo, setEditTo] = useState(() => !demo && !findEmail(job.description));
+  const [to, setTo] = useState("");
+  // Where the suggested address came from: { email, source, website, suggestions }; null while looking.
+  const [contact, setContact] = useState(null);
+  const toTouched = useRef(false); // once the person types, the suggestion never overwrites it
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   // Why the resume couldn't be attached, and what to do: { kind: "permission" | "api", text }.
@@ -250,6 +288,26 @@ function ApplyKit({ job, resumeId }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [job.id, resumeId]);
 
+  // Find the company's email and fill it in; it stays editable.
+  useEffect(() => {
+    let active = true;
+    findCompanyContact(job.id)
+      .then((found) => {
+        if (!active) return;
+        setContact(found);
+        if (found.email && !toTouched.current) setTo(found.email);
+      })
+      .catch(() => active && setContact({ source: "none", suggestions: [] }));
+    return () => {
+      active = false;
+    };
+  }, [job.id]);
+
+  function changeTo(value) {
+    toTouched.current = true;
+    setTo(value);
+  }
+
   async function record(status, extra = {}) {
     await recordApplication({ job_id: job.id, status, cover_letter: letter || null, ...extra });
   }
@@ -265,7 +323,6 @@ function ApplyKit({ job, resumeId }) {
     setBlocked(null);
     const recipient = to.trim();
     if (!recipient) {
-      setEditTo(true);
       setError("Enter the company's or recruiter's email address.");
       return;
     }
@@ -376,17 +433,20 @@ function ApplyKit({ job, resumeId }) {
         </>
       )}
 
-      {!demo && editTo && (
-        <label className="flex flex-col gap-1">
-          <span className="text-label font-medium text-ink-secondary">Send to</span>
-          <input
-            type="email"
-            value={to}
-            onChange={(e) => setTo(e.target.value)}
-            placeholder="careers@company.in"
-            className="rounded-control border border-hairline bg-surface px-2 py-1.5 font-mono text-small outline-none focus:border-primary"
-          />
-        </label>
+      {!demo && (
+        <div className="flex flex-col gap-1">
+          <label className="flex flex-col gap-1">
+            <span className="text-label font-medium text-ink-secondary">Send to (you can change this)</span>
+            <input
+              type="email"
+              value={to}
+              onChange={(e) => changeTo(e.target.value)}
+              placeholder={contact ? "careers@company.in" : "Finding the company's email…"}
+              className="rounded-control border border-hairline bg-surface px-2 py-1.5 font-mono text-small outline-none focus:border-primary"
+            />
+          </label>
+          <ContactHint contact={contact} to={to} onPick={changeTo} />
+        </div>
       )}
 
       <div className="flex flex-wrap items-center gap-2">
@@ -404,14 +464,6 @@ function ApplyKit({ job, resumeId }) {
         </button>
       </div>
 
-      {!demo && to && !editTo && (
-        <p className="text-small text-ink-secondary">
-          Sends to <span className="font-mono text-ink">{to}</span>{" "}
-          <button type="button" onClick={() => setEditTo(true)} className="font-medium text-primary hover:underline">
-            Change
-          </button>
-        </p>
-      )}
       <p className="text-small text-ink-secondary">
         {demo
           ? "Demo job: it goes to the demo company. Their reply reaches your Gmail and Messages in about 30 seconds."

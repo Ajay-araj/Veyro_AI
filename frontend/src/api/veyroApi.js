@@ -333,6 +333,12 @@ export async function writeApplicationLetter(payload) {
   return data;
 }
 
+/** The company's email for an application: { email, source, website, suggestions }. */
+export async function findCompanyContact(jobId) {
+  const { data } = await apiClient.get(`/applications/contact/${jobId}`, { timeout: 60000 });
+  return data;
+}
+
 /** Keep the first `keep` messages of a chat and drop the rest (an earlier prompt was edited). */
 export async function truncateConversation(conversationId, keep) {
   const { data } = await apiClient.post(`/conversations/${conversationId}/truncate`, null, { params: { keep } });

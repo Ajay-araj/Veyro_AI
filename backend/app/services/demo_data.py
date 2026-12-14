@@ -185,6 +185,103 @@ DEMO_JOBS += [
     ),
 ]
 
+# Demo jobs for more kinds of work, so most searches have a matching one to try.
+DEMO_JOBS += [
+    DemoJob(
+        "pyworks-python-developer", "Python Developer", "PyWorks Technologies",
+        "Bengaluru, Karnataka, India", (420000, 660000), ("Python", "Django", "SQL"),
+        "Build and maintain web backends in Python and Django, write REST APIs and SQL queries. "
+        "0-2 years of experience; a project on GitHub helps.",
+        "accepted", "Nikhil Bhat, Engineering Manager", "",
+    ),
+    DemoJob(
+        "palmgrove-hotel-management", "Hotel Management Executive", "Palm Grove Hotels",
+        "Kochi, Kerala, India", (240000, 360000), ("Hospitality", "Communication"),
+        "Support daily hotel operations: guest service, housekeeping checks and restaurant "
+        "bookings. BHM or diploma in hotel management; freshers welcome.",
+        "accepted", "Thomas Kurian, General Manager",
+        "Palm Grove Hotels, Marine Drive, Kochi, Kerala 682031",
+    ),
+    DemoJob(
+        "saffron-chef", "Commis Chef / Cook", "Saffron Table Restaurants",
+        "Hyderabad, Telangana, India", (204000, 300000), ("Cooking", "Food safety"),
+        "Prepare ingredients, cook South Indian and tandoor dishes and keep the kitchen clean. "
+        "Freshers with a culinary certificate are welcome.",
+        "accepted", "Imran Khan, Head Chef",
+        "Saffron Table, Road No. 12, Banjara Hills, Hyderabad, Telangana 500034",
+    ),
+    DemoJob(
+        "bluewave-shipping", "Shipping & Logistics Executive", "BlueWave Freight",
+        "Chennai, Tamil Nadu, India", (264000, 384000), ("Documentation", "MS Excel"),
+        "Prepare shipping documents, track containers and coordinate with customs agents and "
+        "transporters. Graduates welcome; basic Excel needed.",
+        "accepted", "Suresh Babu, Operations Manager",
+        "BlueWave Freight, Rajaji Salai, George Town, Chennai, Tamil Nadu 600001",
+    ),
+    DemoJob(
+        "carewell-nurse", "Staff Nurse", "CareWell Hospital",
+        "Coimbatore, Tamil Nadu, India", (240000, 360000), ("Patient care",),
+        "Care for inpatients, give medicines and keep patient records. GNM or B.Sc Nursing with "
+        "a valid council registration.",
+        "accepted", "Dr. Kavitha Raman, Nursing Superintendent",
+        "CareWell Hospital, Sathy Road, Ganapathy, Coimbatore, Tamil Nadu 641006",
+    ),
+    DemoJob(
+        "brightminds-teacher", "School Teacher (Maths & Science)", "BrightMinds Public School",
+        "Mysuru, Karnataka, India", (240000, 372000), ("Teaching", "Communication"),
+        "Teach Maths and Science to classes 6 to 8 in English. B.Sc with B.Ed preferred.",
+        "rejected", "Latha Murthy, Principal", "",
+        "We have chosen a candidate with more classroom experience for this year. "
+        "We will contact you if another post opens.",
+    ),
+    DemoJob(
+        "swiftgo-driver", "Delivery Driver", "SwiftGo Couriers",
+        "Bengaluru, Karnataka, India", (216000, 300000), ("Driving licence",),
+        "Deliver parcels across the city by van or two-wheeler. Valid driving licence and a "
+        "smartphone needed. Fuel and incentives paid.",
+        "accepted", "Manjunath Gowda, Hub Supervisor",
+        "SwiftGo Couriers, 80 Feet Road, Koramangala, Bengaluru, Karnataka 560034",
+    ),
+    DemoJob(
+        "growthlane-sales", "Sales Executive", "GrowthLane Retail",
+        "Mumbai, Maharashtra, India", (252000, 420000), ("Sales", "Communication"),
+        "Meet shop owners, explain products and close orders. Freshers welcome; salary plus "
+        "monthly incentives.",
+        "accepted", "Farhan Shaikh, Area Sales Manager",
+        "GrowthLane Retail, SV Road, Andheri West, Mumbai, Maharashtra 400058",
+    ),
+    DemoJob(
+        "buzzloop-marketing", "Digital Marketing Executive", "BuzzLoop Media",
+        "Remote, India", (276000, 420000), ("SEO", "Social media"),
+        "Run social media pages, write posts and track ads and SEO results for small businesses.",
+        "accepted", "Ritika Malhotra, Marketing Lead", "",
+    ),
+    DemoJob(
+        "peoplefirst-hr", "HR Recruiter", "PeopleFirst Consulting",
+        "Pune, Maharashtra, India", (240000, 360000), ("Recruitment", "Communication"),
+        "Source candidates, screen them by phone and arrange interviews. Any graduate; good "
+        "spoken English and Hindi.",
+        "accepted", "Sonal Deshpande, HR Manager",
+        "PeopleFirst Consulting, FC Road, Shivajinagar, Pune, Maharashtra 411005",
+    ),
+    DemoJob(
+        "ironbridge-mechanical", "Mechanical Engineer (Maintenance)", "IronBridge Industries",
+        "Coimbatore, Tamil Nadu, India", (300000, 450000), ("AutoCAD", "Maintenance"),
+        "Maintain pumps and production machines, plan servicing and read AutoCAD drawings. "
+        "Diploma or B.E. Mechanical; freshers welcome.",
+        "accepted", "Senthil Kumar, Plant Head",
+        "IronBridge Industries, SIDCO Estate, Kurichi, Coimbatore, Tamil Nadu 641021",
+    ),
+    DemoJob(
+        "stonepeak-civil", "Civil Site Engineer", "StonePeak Constructions",
+        "Thiruvananthapuram, Kerala, India", (288000, 420000), ("AutoCAD", "Site supervision"),
+        "Supervise site work, check measurements and keep daily progress reports. Diploma or "
+        "B.Tech Civil.",
+        "rejected", "Harikrishnan Nair, Project Manager", "",
+        "This site position has now been filled. We will keep your resume for our next project.",
+    ),
+]
+
 _BY_URL: Dict[str, DemoJob] = {f"{DEMO_URL_PREFIX}{job.slug}": job for job in DEMO_JOBS}
 _TIMES = [(10, 0), (11, 30), (14, 0), (15, 30)]
 
@@ -207,9 +304,14 @@ def ensure_demo_jobs(db: Session) -> List[DiscoveredJob]:
     """Store (or refresh) the demo listings and return them in order."""
     now = _now()
     rows: List[DiscoveredJob] = []
+    # One lookup for all of them: a query per job is slow on a hosted database.
+    stored = {
+        row.source_url: row
+        for row in db.query(DiscoveredJob).filter(DiscoveredJob.source_url.in_(list(_BY_URL))).all()
+    }
     for index, job in enumerate(DEMO_JOBS):
         url = f"{DEMO_URL_PREFIX}{job.slug}"
-        row = db.query(DiscoveredJob).filter(DiscoveredJob.source_url == url).first()
+        row = stored.get(url)
         if row is None:
             row = DiscoveredJob(source=DEMO_SOURCE, source_url=url, dedupe_key=f"demo:{job.slug}")
             db.add(row)
@@ -226,9 +328,10 @@ def ensure_demo_jobs(db: Session) -> List[DiscoveredJob]:
         row.salary_currency = "INR"
         rows.append(row)
     db.commit()
-    for row in rows:
-        db.refresh(row)
-    return rows
+    # Reload them together (a commit expires every row).
+    order = {url: i for i, url in enumerate(_BY_URL)}
+    fresh = db.query(DiscoveredJob).filter(DiscoveredJob.source_url.in_(list(order))).all()
+    return sorted(fresh, key=lambda row: order[row.source_url])
 
 
 _WORD = re.compile(r"[a-z]+")
@@ -244,21 +347,27 @@ def demo_jobs_for_search(
     """The demo jobs closest to what the person searched for, for a 'Demo jobs' section.
 
     job_type "job" leaves demo internships out, "internship" keeps only them.
-    With roles (the job titles searched for), only demo jobs for that work are
-    returned. When nothing matches the list is empty: never unrelated jobs.
+    With roles (the job titles searched for, the person's own words first), only
+    demo jobs titled as that work are returned: "python developer" brings the
+    Python Developer, not every software job. When nothing matches the list is
+    empty: never unrelated jobs.
     """
     from app.services.job_schemas import classify_employment
-    from app.services.role_match import TITLE, role_relevance, searchable_roles
+    from app.services.role_match import SIMILAR, role_relevance, searchable_roles
 
     rows = ensure_demo_jobs(db)
     if job_type in ("job", "internship"):
         rows = [r for r in rows if classify_employment(r.title, r.description) == job_type]
     roles = searchable_roles(roles)
     if roles:
-        rows = [
-            r for r in rows
-            if role_relevance(roles, f"{r.title} {r.required_skills_json}") == TITLE
-        ]
+        chosen: List[DiscoveredJob] = []
+        for role in roles:
+            levels = {r.id: role_relevance([role], r.title, r.required_skills_json) for r in rows}
+            best = max(levels.values(), default=0)
+            if best >= SIMILAR:
+                chosen = [r for r in rows if levels[r.id] == best]
+                break
+        rows = chosen
     wanted = {w for w in _WORD.findall((search_words or "").lower()) if len(w) > 2}
 
     def overlap(row: DiscoveredJob) -> int:

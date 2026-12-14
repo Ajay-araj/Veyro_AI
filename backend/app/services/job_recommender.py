@@ -282,9 +282,16 @@ class JobRecommender:
             else TITLE
             for item in scored
         }
+        # The title the person asked for is scored before similar titles.
+        first_choice = {
+            id(item): bool(searched_roles)
+            and role_relevance(searched_roles[:1], item.job.title) == TITLE
+            for item in scored
+        }
         # Jobs titled as searched come first, so the AI scores those first.
         pre_ranked = sorted(
-            scored, key=lambda item: (relevance[id(item)], item.match_score), reverse=True
+            scored, key=lambda item: (first_choice[id(item)], relevance[id(item)], item.match_score),
+            reverse=True,
         )
 
         recommendations: List[JobRecommendationItem] = []
@@ -356,8 +363,15 @@ class JobRecommender:
                 if dropped:
                     hidden["not_relevant"] = dropped
                 recommendations = on_topic
+            # Jobs titled as the person asked come before similar ones.
+            as_asked = {
+                id(item): bool(searched_roles)
+                and role_relevance(searched_roles[:1], item.job.title) == TITLE
+                for item in recommendations
+            }
             recommendations.sort(
-                key=lambda item: (item.fit_score or 0.0, item.match_score), reverse=True
+                key=lambda item: (as_asked[id(item)], item.fit_score or 0.0, item.match_score),
+                reverse=True,
             )
             kept = [r for r in recommendations if (r.fit_score or 0.0) >= request.min_fit_score]
             below = [r for r in recommendations if (r.fit_score or 0.0) < request.min_fit_score]

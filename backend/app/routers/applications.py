@@ -30,6 +30,7 @@ from pydantic import BaseModel, Field
 from app.database import session_user_id
 from app.services import mailer
 from app.services.career_tools_common import resolve_resume_input
+from app.services.contact_finder import ContactSuggestion, find_contact
 from app.services.job_discovery import JobDiscoveryService
 from app.models import InboxMessage, Resume, User
 from app.routers.resume import UPLOADS_DIR, resume_pdf_bytes
@@ -106,6 +107,17 @@ def letter(
         return write_application_letter(ai_service, resume_text, job)
 
     return _execute_tool(_run)
+
+
+@router.get("/contact/{job_id}", response_model=ContactSuggestion)
+def contact(job_id: int, db: Session = Depends(get_db)) -> ContactSuggestion:
+    """The address to send this application to: from the listing or the company's website."""
+    job = _job_or_404(db, job_id)
+    if job.source_name == "demo":
+        return ContactSuggestion(email=mailer.demo_company_email() or None, source="listing")
+    company, description = job.company, job.description
+    db.close()  # the lookup can take seconds: don't hold a database connection
+    return find_contact(company, description)
 
 
 @router.post("/send-email", response_model=SendApplicationResponse)
