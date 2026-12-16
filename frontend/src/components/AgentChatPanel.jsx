@@ -305,7 +305,9 @@ export default function AgentChatPanel({
     dictationRef.current?.cancel();
     setAttached(null);
     setLoading(true);
-    const language = spokenLanguage;
+    // The language spoken last counts only if the message is still in that
+    // language's script; English typed over it gets an English reply.
+    const language = /[\u0900-\u0DFF]/.test(question) ? spokenLanguage : null;
     setSpokenLanguage(null);
     const startedIn = conversationId;
     // True while the user is still looking at the chat this message was sent in.

@@ -129,6 +129,26 @@ def _fetch(url: str, domain: str) -> str:
     return ""
 
 
+_PARKED = re.compile(r"for sale|buy this domain|domain (?:is )?parked|parkingcrew|sedo|hugedomains", re.I)
+_TITLE = re.compile(r"<title[^>]*>(.*?)</title>", re.I | re.S)
+
+
+def _guessed_domain(company: str) -> Optional[str]:
+    """The company's site at its own name (acmefoods.com, .in or .co.in), if that
+    site's title names the company. Used when the directory has no answer."""
+    wanted = _normal(company)
+    words = [w for w in re.findall(r"[a-z0-9]+", _COMPANY_SUFFIX.sub(" ", company.lower())) if len(w) > 1]
+    if len(wanted) < 4 or not words:
+        return None
+    for domain in (f"{wanted}.com", f"{wanted}.in", f"{wanted}.co.in"):
+        page = _fetch(f"https://{domain}/", domain) or _fetch(f"https://www.{domain}/", domain)
+        title = _TITLE.search(page or "")
+        heading = html.unescape(title.group(1)).lower() if title else ""
+        if heading and not _PARKED.search(page[:20_000]) and all(w in heading for w in words):
+            return domain
+    return None
+
+
 def _company_domain(company: str) -> Optional[str]:
     """The company's website, only when exactly one listed company has this name."""
     wanted = _normal(company)
@@ -137,10 +157,13 @@ def _company_domain(company: str) -> Optional[str]:
     try:
         resp = requests.get(_DIRECTORY_URL, params={"query": company.strip()[:100]}, timeout=_TIMEOUT)
         entries = resp.json() if resp.status_code == 200 else []
-    except (requests.RequestException, ValueError):
-        return None
+        if resp.status_code != 200:
+            logger.warning("Company directory answered HTTP %s; trying the company's own name.", resp.status_code)
+    except (requests.RequestException, ValueError) as exc:
+        logger.warning("Company directory unreachable (%s); trying the company's own name.", type(exc).__name__)
+        entries = []
     if not isinstance(entries, list):
-        return None
+        entries = []
     domains = [
         str(e.get("domain") or "").lower()
         for e in entries
@@ -149,12 +172,14 @@ def _company_domain(company: str) -> Optional[str]:
     if len(domains) > 1:
         # Several companies share the name: trust only one whose address is the name itself.
         domains = [d for d in domains if d.split(".")[0] == wanted]
-    return domains[0] if len(domains) == 1 else None
+        return domains[0] if len(domains) == 1 else None
+    return domains[0] if domains else _guessed_domain(company)
 
 
 def _from_website(company: str) -> ContactSuggestion:
     domain = _company_domain(company)
     if not domain:
+        logger.info("No website found for this company.")
         return ContactSuggestion()
     base = f"https://{domain}"
     home = _fetch(f"{base}/", domain)

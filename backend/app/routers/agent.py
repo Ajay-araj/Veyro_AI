@@ -73,6 +73,10 @@ def agent_chat(
 
     original_message = payload.message
     language = payload.language if payload.language in sarvam.LANGUAGES else None
+    if language and not sarvam.needs_detection(original_message):
+        # Written in English (e.g. dictated text deleted and English typed):
+        # reply in English, whatever language was spoken before.
+        language = None
     if language is None and sarvam.needs_detection(original_message) and sarvam.is_configured():
         # Typed in an Indian script: find out which language, to reply in it.
         try:

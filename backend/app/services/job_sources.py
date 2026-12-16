@@ -1047,6 +1047,10 @@ class JoobleJobSource(_LiveKeyMixin, JobSourceAdapter):
         try:
             resp = requester.post(f"https://jooble.org/api/{self.api_key}", json=body, timeout=self.timeout)
             if resp.status_code == 403:
+                if "json" not in resp.headers.get("content-type", ""):
+                    # A web page, not an API answer: Jooble's firewall blocks this server.
+                    logger.warning("Jooble blocked requests from this server (HTTP 403 page).")
+                    return [], _status(self, "unavailable", "Jooble is blocking requests from this server's network.")
                 return [], _status(self, "unavailable", "Jooble rejected the API key (check JOOBLE_API_KEY).")
             if resp.status_code == 429:
                 return [], _status(self, "unavailable", "Jooble daily request limit reached.")

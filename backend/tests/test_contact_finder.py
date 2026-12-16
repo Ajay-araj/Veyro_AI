@@ -66,9 +66,20 @@ class ContactFinderTests(unittest.TestCase):
         with directory([{"name": "Acme", "domain": "acmefoods.com"}, {"name": "Acme", "domain": "acmeinc.net"}]):
             self.assertIsNone(finder._company_domain("Acme"))
         with directory([{"name": "Acme Foods", "domain": "acmefoods.com"}]):
-            self.assertIsNone(finder._company_domain("Acme"))
+            with mock.patch.object(finder, "_fetch", return_value=""):
+                self.assertIsNone(finder._company_domain("Acme"))
         with directory([{"name": "Acme", "domain": "acme.in"}]):
             self.assertEqual(finder._company_domain("Acme Private Limited"), "acme.in")
+
+    def test_finds_the_website_by_name_when_the_directory_is_down(self):
+        pages = {
+            "https://acmefoods.com/": "<title>Domain acmefoods.com is for sale</title>",
+            "https://acmefoods.in/": "<title>Acme Foods | Fresh snacks</title>",
+        }
+        with mock.patch.object(finder.requests, "get", side_effect=finder.requests.ConnectionError()):
+            with mock.patch.object(finder, "_fetch", side_effect=lambda url, _d: pages.get(url, "")):
+                self.assertEqual(finder._company_domain("Acme Foods Pvt Ltd"), "acmefoods.in")
+                self.assertIsNone(finder._company_domain("Unknown Traders"))
 
     def test_never_fetches_private_or_other_hosts(self):
         with mock.patch.object(finder.requests, "get") as get:
